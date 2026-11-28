@@ -59,6 +59,7 @@ data['__key']='otw-starmap'
 data['__made']=datetime.datetime.now(datetime.timezone.utc).isoformat()
 H=src(A.starmap)
 H=H.replace("const WIKI='https://claude.ai/artifact/RH9rUoRCF4UJL8RhX3HTx5';","const WIKI='../world-classes/';")
+H=H.replace('href="https://claude.ai/artifact/RH9rUoRCF4UJL8RhX3HTx5#','href="../world-classes/#')
 assert "../world-classes/" in H
 H=H.replace('<button class="btn pri" id="bSync" hidden>Sync with Obsidian</button>',
   '<button class="btn pri" id="bSync" hidden>Sync with Obsidian</button><a class="btn" id="otwHome" href="../" style="text-decoration:none">← Of the Waters</a><button class="btn" id="otwSend" hidden title="Package what you changed so the GM can add it to the campaign map">Send my changes to the GM</button><button class="btn" id="otwReset" hidden title="Undo everything you changed on this map in this browser">Reset to the GM\'s map</button>')
