@@ -108,10 +108,21 @@ def scrub_lore(h):
     i = h.index("['Persephone',"); k = h.rfind('],', 0, i) + 1; j = h.index(']];', i) + 1     # Persephone (the campaign's Planet Nine) out of Sol
     h = h[:k] + h[j:]
     h = rep(h, 'planets, dwarf planets, major moons, belts and Persephone', 'planets, dwarf planets, major moons and belts')
+    h = rep(h, 'major moons, belts, and Persephone', 'major moons and belts')
+    h = rep(h, "n==='Persephone'", "n==='-'", 2)
     h = rep(h, 'const bl=out.wave.blight;if(bl){', 'const bl=null;if(bl){')                   # no blight in colony histories
     h = rep(h, ': the Collapse and the blight`', ': the Collapse`')
     h = rep(h, ',blight:1,', ',blight:0,')                                                    # blight wavefront off and its controls hidden
-    return h + '\n<style>#tBlight,#blightPlay,#blightNote{display:none!important}</style>'
+    i = h.index('const DATA = ') + len('const DATA = '); D, n = json.JSONDecoder().raw_decode(h[i:])   # the built-in campaign map
+    for x in D['s']:                                                                          # stars stay; their campaign roles go
+        x['st'] = 'none'; x['inf'] = False; x['cf'] = 'high'; x.pop('sec', None)
+        if re.search(r'\?|\(unread|\(unnumbered|^Unlabeled$', x['n']) and x.get('cat'): x['n'] = x['cat']   # source-map readings become catalogue names
+    D['r'] = [r[:3] + [r[3] if len(r) > 3 else None, None] for r in D['r']]                   # jump lines kept, no charting years
+    D['r0'] = []                                                                              # no original campaign map
+    h = h[:i] + json.dumps(D, ensure_ascii=False, separators=(',', ':')) + h[i + n:]
+    h = h.replace('Jump Era Starmap', 'Starmap')
+    h = rep(h, 'Each line appears in the year it was charted, from Proxima–Alpha Centauri in 2876 onward: drag the campaign year to watch the network grow. Charted lines only: the known jumplines with well-mapped endpoints. Many more exist, especially low-bandwidth and comms-only lines through the background dwarfs, waiting to be found.', 'Jumplines laid out by the jump geometry rules. Many more could exist, especially low-bandwidth and comms-only lines through the background dwarfs.')
+    return h + '\n<style>#tBlight,#blightPlay,#blightNote,#snF,#bReview,[data-net="orig"]{display:none!important}</style>'
 
 def build_offline(out):
     data = {c: load(MAPDATA, c) for c in ('systems', 'bodies', 'routes', 'objects', 'hexworlds', 'hexstacks')}
@@ -149,6 +160,7 @@ def build_engine(repo):
             '__key': 'starmap', '__mode': 'engine', '__file': 'starmap-data.json', '__made': NOW}
     H = src(SRC['starmap'])
     H = rep(H, f"const WIKI='{WIKI_URL}';", "const WIKI='';")
+    H = H.replace(f'href="{WIKI_URL}#', 'href="#')                                           # wiki links (hidden below)
     H = scrub_lore(H)
     H = rep(H, "${window.PLAYER_EDITION?'':'<button class=\"btn\" type=\"button\" data-hexmap", "${true?'':'<button class=\"btn\" type=\"button\" data-hexmap")  # no hex map
     H = three_files(fonts_files(H, repo, ''), repo, '') + HIDE_SYNC + '\n<style>a[href^="#class-"],a[href^="#ewocs-"],a[href*="world-classes"]{display:none!important}</style>'
