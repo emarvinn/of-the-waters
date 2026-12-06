@@ -93,6 +93,7 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .legend{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:13px;margin-top:6px}
 .scroll{overflow-x:auto}
 @media(max-width:700px){.ladder{grid-template-columns:repeat(4,minmax(0,1fr))}.readout{font-size:11px;width:min(220px,70%)}.big{font-size:26px}.mapwrap{height:62vh}}
+body.shipmode #planetBar,body.shipmode #ladder,body.shipmode #crumb,body.shipmode #rangePanel,body.shipmode #zUp,body.shipmode #worldName,body.shipmode #expJson,body.shipmode #impBtn,body.shipmode #recover,body.shipmode #newWorld{display:none!important} /* p145: ship mode shows only the ship */
 </style>
 
 <div class="band">
@@ -858,7 +859,7 @@ const BCACHE=new Map(); // baseline hexes per sheet, keyed by what they depend o
 function baseOf(m){const p=m.parent?W.maps[m.parent.m]:null,h=p?p.hexes[m.parent.k]:null,sig=[m.lvl>=6&&p?roomSig(p):'',m.cols,m.rows,m.mx,m.my,W.planet.seed,W.planet.hydro,SURF.rel,SURF.pers,LEGACY,W.planet.radius,m.lvl===LEVELS.length-2&&p?[m.parent.k,...DIRS.map((_,i)=>nbr(m.parent.k,i))].map(k=>(p.hexes[k]||{}).t).join():'',h?h.t+'|'+(h.p||0)+'|'+(h.pi||0)+'|'+(h.pu||0)+'|'+h.seen:'',h&&(h.p||h.pi)?DIRS.map((_,i)=>(p.hexes[nbr(m.parent.k,i)]||{}).t).join():''].join('/'); // inputs of baseHexes
  const c=BCACHE.get(m.id);if(c&&c.sig===sig)return c.b;const b=baseHexes(m);BCACHE.set(m.id,{sig,b});return b} // reuse when nothing changed
 function pack(w){const o={...w,v:4,maps:{}};if(!LEGACY)o.surfV=SURFV; // saved under the current surface model // compact copy: each sheet keeps only the hexes that differ from what generation would give
- for(const m of Object.values(w.maps)){const q={...m};delete q.hexes;
+ for(const m of Object.values(w.maps)){const q={...m};delete q.hexes;if(m.tokens&&m.tokens.some(t=>t.cx))q.tokens=m.tokens.filter(t=>!t.cx); /* p145: linked crew markers live in the crew positions, not in the map */
   if(m.full){q.hexes=m.hexes}else{const b=baseOf(m),hx={};for(const k in m.hexes){const h=m.hexes[k],bh=b[k],d={};if(!bh){hx[k]=h;continue}for(const f in h)if(h[f]!==bh[f])d[f]=h[f];if(Object.keys(d).length)hx[k]=d}q.hx=hx} // field-level differences only
   o.maps[m.id]=q}
  return o}
@@ -866,12 +867,12 @@ function unpack(){ // after W is a packed world: rebuild every sheet's hexes, pa
  Object.values(W.maps).sort((a,b)=>a.lvl-b.lvl).forEach(m=>{geo(m);if(m.hx){const b=baseHexes(m),hx=m.hx;m.hexes={};for(const k in b)m.hexes[k]={...b[k],...(hx[k]||{})};for(const k in hx)if(!b[k])m.hexes[k]={...hexRec('plain'),...hx[k]};delete m.hx}})} // baseline plus differences
 const WKEY=()=>W.link?'world:'+W.link.sys+'-'+W.link.bid:'world:free'; // storage key of the open world
 let saveT=0,saveWarned=false,BAKS=[],WORLDS=[]; // pending save, warning shown, backups of this world, worlds in this browser
-function save(){clearTimeout(saveT);saveT=setTimeout(flush,600)} // autosave after a pause (ui() calls this on every change)
-async function flush(){clearTimeout(saveT);if(!W)return;const k=WKEY();let j;try{j=JSON.stringify(pack(W))}catch(e){return} // compact form
+function save(){clearTimeout(saveT);saveT=setTimeout(flush,SHIP?SHIPSAVE_MS:600)} // autosave after a pause (ui() calls this on every change)
+async function flush(){clearTimeout(saveT);if(!W)return;if(SHIP){shipFlush();return} /* p145: a ship saves to its asset, never to this browser's worlds */const k=WKEY();let j;try{j=JSON.stringify(pack(W))}catch(e){return} // compact form
  try{await KV.set(k,{t:Date.now(),name:W.name,link:W.link||null,cur,j});await KV.set('hex-last',k);await backup(0,j);if(!WORLDS.some(w=>w.k===k))await listWorlds();if(saveWarned){saveWarned=false}}
  catch(e){try{localStorage.setItem('hexsurvey-v4',JSON.stringify({k,cur,j}))}catch(e2){if(!saveWarned){saveWarned=true;const el=$('saveMsg');if(el)el.textContent='Autosave failed: this browser refused to store the world. Save the .json to your vault now.'}}}} // fall back to localStorage, then warn
 const BAK_N=6, BAK_GAP=10*60*1000; // keep 6 backups per world, at most one per 10 minutes unless forced (documented choice)
-async function backup(force,j){try{const k='hexbak:'+WKEY(),now=Date.now(),name=W.name,nb=Object.values(W.maps).reduce((a,m)=>a+(m.sch?.nodes?.length||0),0);j=j||JSON.stringify(pack(W)); // snapshot now, before any await lets the world change
+async function backup(force,j){if(SHIP)return;try{const k='hexbak:'+WKEY(),now=Date.now(),name=W.name,nb=Object.values(W.maps).reduce((a,m)=>a+(m.sch?.nodes?.length||0),0);j=j||JSON.stringify(pack(W)); // snapshot now, before any await lets the world change
  const b=(await KV.get(k))||[];BAKS=b;if(!force&&b.length&&now-b[0].t<BAK_GAP)return;if(b.length&&b[0].j===j)return; // throttle, skip duplicates
  b.unshift({t:now,name,nb,j});BAKS=b.slice(0,BAK_N);await KV.set(k,BAKS)}catch(e){}} // newest first; nb = schematic boxes
 async function listWorlds(){try{const ks=(await KV.keys()).filter(k=>String(k).startsWith('world:'));WORLDS=[];for(const k of ks){const r=await KV.get(k);if(r)WORLDS.push({k,name:r.name,link:r.link,t:r.t})}WORLDS.sort((a,b)=>b.t-a.t)}catch(e){}} // worlds stored in this browser
@@ -932,7 +933,7 @@ function zoomAt(f,px,py){const m=M(),b=fullBox(m); // zoom by factor f around a 
  if(Math.abs(f-1)<1e-6)return;
  view={x:px-(px-view.x)*f,y:py-(py-view.y)*f,w:view.w*f,h:view.h*f};setVB()} // ordinary zoom
 const ZOUT=2.7; // widest zoom, in sheet widths (p95)
-function goUp(){const m=M();if(!m.parent||(noCont()&&m.lvl===1)){setOrbit(true);ui();return} /* p144: no Continental view on a small body */cur=m.parent.m;sel=null;meas=[];ui();centreOn(m.parent.k,9)} // up one level, centred on the hex we came from
+function goUp(){const m=M();if(SHIP&&!m.parent)return; /* p145 */if(!m.parent||(noCont()&&m.lvl===1)){setOrbit(true);ui();return} /* p144: no Continental view on a small body */cur=m.parent.m;sel=null;meas=[];ui();centreOn(m.parent.k,9)} // up one level, centred on the hex we came from
 function selHex(m){if(!sel||sv||!m)return null;if(sel.k)return m.hexes[sel.k]?sel.k:null; // the hex a selection stands for, when opening the sheet below
  if(sel.t){const t=m.tokens.find(x=>x.id===sel.t);return t&&m.hexes[t.k]?t.k:null} // a token: its hex
  const x=sel.s&&m.shapes.find(z=>z.id===sel.s);if(!x)return null;if(x.src==='sch'){const F=Object.values(W.maps).find(z=>z.schFrom===baseOf_(m).id);if(F&&F.parent&&F.parent.m===baseOf_(m).id)return F.parent.k} // a Site footprint: the hex holding its facility sheet // a structure: prefer a hex under it that already has a sheet below, else its middle
@@ -2196,7 +2197,8 @@ const treeOf=m=>{let x=m;while(x&&x.parent&&W.maps[x.parent.m])x=W.maps[x.parent
 const posOf=(m,k)=>{geo(m);const[x,y]=cen(k),s=LEVELS[m.lvl].s/H;return[m.ox+(x-m.mx)*s,m.oy+(y-m.my)*s]}; // a hex centre in metres east / south of the continental centre (the frame every sheet of the tree shares)
 function hexAtPos(m,X,Y){geo(m);const s=LEVELS[m.lvl].s/H,k=pxToHex(m.mx+(X-m.ox)/s,m.my+(Y-m.oy)/s);return m.hexes[k]?k:null} // the hex of sheet m at that point, if the sheet covers it
 const TKX=new Set(['id','k','lk','X','Y','u','sg','fl','fm','fk']),tkSig=t=>JSON.stringify(Object.keys(t).filter(f=>!TKX.has(f)).sort().map(f=>[f,t[f]])); // a token's own fields (name, kind, weapon, notes, picture …)
-function linkTokens(){if(!W)return;const trees=new Map(); // keep every copy of each token in step, on every sheet of its tree
+function linkTokens(){if(!W)return;try{linkTokens0()}finally{crewWatch()}}
+function linkTokens0(){const trees=new Map(); // keep every copy of each token in step, on every sheet of its tree
  for(const m of Object.values(W.maps)){if(m.zb||!m.tokens)continue;const r=treeOf(m);if(r)(trees.get(r.id)||trees.set(r.id,[]).get(r.id)).push(m)}
  for(const ms of trees.values()){const G=new Map(),fresh=[];
   for(const m of ms)for(const t of m.tokens){if(!t.lk){fresh.push([m,t]);continue}(G.get(t.lk)||G.set(t.lk,[]).get(t.lk)).push([m,t])}
@@ -2785,6 +2787,74 @@ function zoneTX(m){if(!zoneOK(m))return txMetric(m);try{const X=extOf(m),v=txMet
 function zoneLines(m){if(!zoneOK(m))return '';const X=extOf(m),S=zoneSet(m);if(!X||!S)return '';const ks=[...S].filter(k=>!m.hexes[k]);if(!ks.length)return ''; // the neighbours' contours, rivers and roads, over their hexes in the active area
  let ex='';try{if(W.ch.cont!==0&&contOK(m))ex+=contourSVG(X)}catch(e){}try{ex+=lineFeatSVG(X)}catch(e){}if(!ex)return '';const cid='zoneClip'+String(m.id).replace(/[^a-z0-9]/gi,'');
  return `<defs><clipPath id="${cid}"><path d="${ks.map(k=>'M'+poly(cen(k)).replace(/ /g,'L')+'Z').join('')}"/></clipPath></defs><g pointer-events="none" clip-path="url(#${cid})">${ex}</g>`}
+// ---------- p145: crew sheets linked to PC markers, and ship mode (website only: window.OTWCrew from assets/crewlink.js; design note V) ----------
+// Without window.OTWCrew (the claude.ai artifact, the offline vault edition) none of this runs and the map behaves as before.
+const CX=(typeof window!=='undefined'&&window.OTWCrew)||null; // the website's crew link: ready, characters(), positions(), setPosition(), ship(), saveShip(), onChange()
+const CREW={me:{},chars:[],pos:{},u:{},key:{},quiet:0,w:null,on:0}; // who is logged in, characters, reported places by character, newest marker change seen, last place reported, skip-one-pass flag, world last synced, link live
+let SHIP=null; // ship mode: {id, name, cls, canEdit, ob, last} (hex.html#ship-<assetId> from the Crew page)
+const SHIPSAVE_MS=1500; // ship mode: wait this long after the last change before saving the schematic to the website (documented choice)
+const crewChar=id=>CREW.chars.find(c=>String(c.id)===String(id)); // a character by id
+function crewMay(t){if(!CX)return true;const me=CREW.me||{};if(me.gm||me.owner)return true;if(t&&t.crew){const c=crewChar(t.crew);return !!(c&&c.canMove)}return !me.user} // who may move a marker: the GM on duty and the site manager any; a player only their own crew; a visitor (not logged in) keeps the sandbox for unlinked markers
+function crewPosNorm(r){const o={};if(!r)return o;if(Array.isArray(r)){for(const x of r){const id=x.characterId??x.character_id??x.character??x.id;const p=x.place||x.position||x;if(id!=null&&p&&p.where)o[String(id)]=p}}else for(const id in r){const p=r[id]&&(r[id].place||r[id]);if(p&&p.where)o[String(id)]=p}return o} // positions as {characterId: place}, whichever shape the website returns
+function crewRoom(m,k){const h=m.hexes[k];if(!h)return '';let nid=h.nid;if(!nid&&m.shapes){const[x,y]=cen(k),hit=m.shapes.find(s=>s.src==='sch'&&s.nid&&['rect','corr','area'].includes(s.type)&&x>=s.x&&x<=s.x+s.w&&y>=s.y&&y<=s.y+s.h);if(hit){if(hit.name)return String(hit.name).replace(/^\d+\.\s*/,'');nid=hit.nid}}if(!nid)return '';const P=m.parent&&W.maps[m.parent.m],S=schOf(m)||(P&&schOf(P));const n=S&&S.nodes.find(x=>x.id===nid);return n?(n.name||NKINDS[n.kind]||''):''} // the schematic box a hex lies in (room sheets carry it on the hex; the deck plan has the exported footprints)
+function crewPlaceAt(m,k){if(!m||!m.hexes||!m.hexes[k])return null;const room=crewRoom(m,k); // where a hex is, in a form any device can find again
+ if(SHIP){const F=shipSheet();if(!F)return null;const p={where:'ship',asset:SHIP.id,lvl:m.lvl,k};if(m!==F){if(!m.parent||m.parent.m!==F.id)return null;p.pk=m.parent.k}p.label=`Aboard the ${SHIP.name}${room?': '+room:''}`;return p} // ship: deck-plan hex, or room-sheet hex under deck-plan hex pk (sheet ids travel with the saved schematic)
+ if(!W.link||m.orb||m.virt||m.zb)return null;const[la,lo0]=hexLL(m,k),lo=((lo0+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI; /* longitude kept within ±180° */ // a world on the starmap: level and latitude/longitude (sheet ids differ between browsers)
+ return {where:'world',sys:W.link.sys,bid:W.link.bid,lvl:m.lvl,la:+la.toFixed(9),lo:+lo.toFixed(9),label:`${W.planet.name||'World'}, ${m.name||LEVELS[m.lvl].n}${room?': '+room:''}`}}
+function crewFind(p){if(!p||!W)return null; // the finest sheet here that holds a reported place, and its hex
+ if(SHIP){if(p.where!=='ship'||String(p.asset)!==String(SHIP.id))return null;const F=shipSheet();if(!F)return null;if(p.pk!=null){const R=Object.values(W.maps).find(m=>m.parent&&m.parent.m===F.id&&m.parent.k===p.pk&&!m.virt);if(R&&R.hexes[p.k])return{m:R,k:p.k};return F.hexes[p.pk]?{m:F,k:p.pk}:null}return F.hexes[p.k]?{m:F,k:p.k}:null}
+ if(p.where!=='world'||!W.link||String(p.sys)!==String(W.link.sys)||String(p.bid)!==String(W.link.bid))return null;let best=null;
+ for(const m of Object.values(W.maps)){if(!m.hexes||m.zb||m.orb||m.virt||m.esnap||m.lvl>(+p.lvl||0))continue;let k=null;try{const c=contOf(m),[X,Y]=xyFrom(c.lat0,c.lon0,+p.la,+p.lo);k=hexAtPos(m,X,Y)}catch(e){}if(k&&!m.hexes[k].out&&(!best||m.lvl>best.m.lvl))best={m,k}}return best} // no sheet there yet in this browser: not shown until one is opened
+const crewKey=p=>p?[p.where,p.asset||'',p.sys||'',p.bid||'',p.lvl,p.k||'',p.pk||'',p.la!=null?(+p.la).toFixed(7):'',p.lo!=null?(+p.lo).toFixed(7):''].join('|'):''; // same place, same key
+function crewCopies(id){const r=[];for(const m of Object.values(W.maps))for(const t of (m.tokens||[]))if(t.crew!=null&&String(t.crew)===String(id))r.push([m,t]);return r} // every copy of a character's marker
+function crewSync(){if(!CX||!W)return;CREW.w=W;let ch=0;const want=new Map(); // put every reported crew member on this map, take away the ones reported elsewhere
+ for(const c of CREW.chars){const f=crewFind(CREW.pos[String(c.id)]);if(f)want.set(String(c.id),{c,f})}
+ for(const m of Object.values(W.maps)){if(!m.tokens)continue;const n=m.tokens.length;m.tokens=m.tokens.filter(t=>t.crew==null||want.has(String(t.crew)));if(m.tokens.length!==n)ch=1}
+ for(const [id,{c,f}] of want){const cps=crewCopies(id),at=cps.find(([m])=>m===f.m);
+  if(at){const t=at[1];if(t.k!==f.k){t.k=f.k;ch=1}if(t.name!==c.name){t.name=c.name;ch=1}}
+  else{for(const [m,t] of cps)m.tokens=m.tokens.filter(x=>x!==t);f.m.tokens.push({id:uid(),kind:'pc',name:c.name,crew:c.id,cx:1,k:f.k,weapon:'',speed:0,hidden:0,note:''});ch=1}
+  CREW.key[id]=crewKey(CREW.pos[id])}
+ CREW.quiet=1;ui()} // the next marker pass records where they are without reporting it back
+function crewWatch(){if(!CX||!W||!CREW.on)return;if(CREW.w!==W){setTimeout(crewSync,0);return} // after every marker pass: a linked marker that moved here is reported
+ const ids=new Set();for(const m of Object.values(W.maps))for(const t of (m.tokens||[]))if(t.crew!=null)ids.add(String(t.crew));
+ for(const id of ids){const cps=crewCopies(id),c=crewChar(id);let mu=0,T=null;for(const [m,t] of cps){if(c&&t.name!==c.name)t.name=c.name;t.cx=1;if((t.u||0)>=mu){mu=t.u||0;T=t}}
+  if(CREW.quiet||mu<=(CREW.u[id]||0)){CREW.u[id]=Math.max(mu,CREW.u[id]||0);continue}CREW.u[id]=mu;if(!T||!crewMay(T))continue;
+  const fm=W.maps[T.fm],p=fm?crewPlaceAt(fm,T.fk):null;if(!p)continue;const key=crewKey(p);if(key===CREW.key[id])continue;CREW.key[id]=key;crewReport(id,p)}
+ CREW.quiet=0}
+function crewReport(id,p){CREW.pos[String(id)]=p;const c=crewChar(id);try{Promise.resolve(CX.setPosition(c?c.id:id,p)).catch(e=>show(`Could not report ${esc((crewChar(id)||{}).name||'the crew member')}’s position: ${esc(e&&e.message||e)}`,1))}catch(e){show('Could not report the position.',1)}} // the database lets players set only their own characters
+function crewPut(id,m,k){const p=crewPlaceAt(m,k);if(!p){show('This sheet is not on the starmap, so crew positions cannot be reported from it.',1);return}const c=crewChar(id);if(!c||!(c.canMove||CREW.me.gm||CREW.me.owner))return;CREW.key[String(id)]=crewKey(p);crewReport(id,p);crewSync();show(`${esc(c.name)} is now at ${esc(p.label)}.`)} // put a crew member on a hex
+function crewPick(t){if(!CX||!CREW.on||t.kind!=='pc')return '';const c=t.crew!=null?crewChar(t.crew):null; // the token editor's Crew member picker
+ if(player||!crewMay(t))return c?`<p class="small" style="margin:2px 0">Crew member: <b>${esc(c.name)}</b>${c.class?' ('+esc(c.class)+')':''}</p>`:'';
+ const mine=CREW.chars.filter(x=>x.canMove||CREW.me.gm||CREW.me.owner);return `<label for="t_crew">Crew member</label><select id="t_crew" data-crew style="width:100%"><option value="">Not linked</option>${mine.map(x=>`<option value="${esc(String(x.id))}" ${c&&String(c.id)===String(x.id)?'selected':''}>${esc(x.name)}${x.player?' · '+esc(x.player):''}</option>`).join('')}</select><p class="small" style="margin:2px 0">A linked marker shows the character’s name and reports its position to the Crew page.</p>`}
+function crewHere(m){if(!CX||!CREW.on||!sel||!sel.k||!m.hexes[sel.k]||ov||sv)return '';const mine=CREW.chars.filter(x=>x.canMove||CREW.me.gm||CREW.me.owner);if(!mine.length||!crewPlaceAt(m,sel.k))return ''; // the hex inspector's crew buttons
+ return `<div style="margin-top:8px"><b>Crew</b><div class="bar">${mine.map(x=>`<button data-crewput="${esc(String(x.id))}">Put ${esc(x.name)} here</button>`).join('')}</div></div>`}
+async function crewLoad(){try{CREW.chars=(await CX.characters())||[];CREW.pos=crewPosNorm(await CX.positions())}catch(e){console.warn('crew link',e)}} // characters and reported positions
+async function crewInit(){if(!CX)return;try{CREW.me=(await CX.ready)||{}}catch(e){CREW.me={}}await crewLoad();CREW.on=1;try{CX.onChange(async()=>{await crewLoad();crewSync()})}catch(e){}crewSync()} // on the website: load, show, follow other devices
+// ship mode: the Crew page's ship designer; the schematic belongs to the company's ship asset, not to a planet
+const SHIPTYPES=()=>Object.keys(FTYPES).filter(t=>FTYPES[t].env==='ship'); // ship types from the generator (Shipbreaker's Toolkit pp. 15–25)
+const shipSheet=()=>SHIP&&SHIP.ob?Object.values(W.maps).find(m=>m.orb===SHIP.ob.id):null; // the deck-plan sheet
+function shipJSON(){const F=shipSheet();if(!F)return null;const maps={};const keep=m=>{const q=JSON.parse(JSON.stringify(m));q.tokens=(q.tokens||[]).filter(t=>t.crew==null&&!t.cx);q.full=1;maps[m.id]=q}; // the deck plan and its room sheets, crew markers left out (their places live in the crew positions)
+ keep(F);for(const m of Object.values(W.maps))if(m.parent&&m.parent.m===F.id&&!m.virt&&!m.zb)keep(m);return {kind:'otwship',v:1,ob:SHIP.ob,type:(W.gen||{}).type||'',maps}}
+function shipFlush(){if(!SHIP||!SHIP.canEdit)return;let j;try{j=shipJSON()}catch(e){return}if(!j)return;const s=JSON.stringify(j);if(s===SHIP.last)return;SHIP.last=s; // only when it changed
+ try{Promise.resolve(CX.saveShip(SHIP.id,j)).then(()=>{const el=$('saveMsg');if(el)el.textContent='Saved to the company’s ship asset.'}).catch(e=>{SHIP.last=null;show(`The schematic could not be saved: ${esc(e&&e.message||e)}`,1)})}catch(e){SHIP.last=null}}
+function shipStart(type){const ob=SHIP.ob;push();const F=makeOrbSheet(ob);F.sch={nodes:[],links:[],auto:1,setting:'space',state:'operational'};const g=gen();g.setting='space';g.dome='no';g.state='operational';if(type){g.type=type;g.cat=FTYPES[type].cat}openOrb(ob,1);if(type){genRun();show(`${esc(SHIP.name)} laid out as a working ${esc(FTYPES[type].n.replace(/ \(ship\)$/,'').toLowerCase())} (${esc(FTYPES[type].src)}). Edit the boxes, or Generate again with another seed; Export lays it out on the deck plan.`)}else show(`A blank hull for ${esc(SHIP.name)}. Add boxes with the schematic tools; Export lays them out on the deck plan.`);ui()} // from a ship type, operational, or blank
+function shipPicker(){const F0=SHIP&&shipSheet();if(!SHIP||(F0&&F0.sch))return '';if(!SHIP.canEdit)return `<p>${esc(SHIP.name)} has no schematic yet.</p>`;const guess=SHIPTYPES().find(t=>SHIP.cls&&FTYPES[t].n.toLowerCase().includes(String(SHIP.cls).toLowerCase().split(/\s/)[0])); // no schematic yet: start from a ship type or a blank hull
+ return `<p>${esc(SHIP.name)} has no schematic yet. Start from a ship type, set up as a working ship, or from a blank hull.</p><div class="bar">${SHIPTYPES().map(t=>`<button data-shipstart="${t}" ${t===guess?'class="go"':''}>${esc(FTYPES[t].n.replace(/ \(ship\)$/,''))}</button>`).join('')}<button data-shipstart="">Blank hull</button></div><p class="small">Ship types from the <i>Shipbreaker’s Toolkit</i> pp. 15–25.</p>`}
+async function shipBoot(id){document.body.classList.add('shipmode');let me={},s={};try{me=(await CX.ready)||{}}catch(e){}CREW.me=me;try{s=(await CX.ship(id))||{}}catch(e){show(`Could not load the ship: ${esc(e&&e.message||e)}`,1)}
+ sample();W.name=s.name||'Ship';W.log=[];SHIP={id,name:s.name||'Ship',cls:s.shipClass||'',canEdit:!!s.canEdit,ob:null,last:null};let j=s.schematic;if(typeof j==='string'){try{j=JSON.parse(j)}catch(e){j=null}}
+ SHIP.ob=(j&&j.ob)||{id:'ship-'+id,kind:'ship',name:SHIP.name};SHIP.ob.name=SHIP.name;W.orbits=[SHIP.ob]; // the example planet stays underneath, never shown or stored
+ if(j&&j.maps){for(const m of Object.values(j.maps)){W.maps[m.id]=m}Object.values(W.maps).forEach(geo);if(j.type&&FTYPES[j.type]){const g=gen();g.type=j.type;g.cat=FTYPES[j.type].cat;g.state='operational';g.setting='space'}}
+ const F=shipSheet()||makeOrbSheet(SHIP.ob);cur=F.id;SHIP.last=JSON.stringify(shipJSON());player=!SHIP.canEdit;setOrbit(false);sel=null;
+ $('viewBtn').hidden=!SHIP.canEdit;document.querySelector('.band h1').textContent=SHIP.name+(SHIP.cls?' · '+SHIP.cls:'');const sm=document.querySelector('.band .top .small');if(sm)sm.textContent=SHIP.canEdit?'Ship designer: the schematic is saved to the company’s ship asset.':'Ship schematic (view only). Move your own crew marker by dragging it.';$('saveMsg').textContent=SHIP.canEdit?'Saves to the company’s ship asset.':'';
+ if(F.sch&&!sv&&SHIP.canEdit&&!(F.shapes||[]).some(x=>x.src==='sch'))toggleSch();await crewLoad();CREW.on=1;try{CX.onChange(async()=>{await crewLoad();crewSync()})}catch(e){}crewSync();requestAnimationFrame(()=>{sv?fitSch():fit()})}
+document.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('[data-crewput],[data-shipstart]');if(!b||!W)return; // crew and ship buttons
+ if(b.dataset.crewput!=null){crewPut(b.dataset.crewput,M(),sel&&sel.k);return}if(b.dataset.shipstart!=null&&SHIP&&SHIP.canEdit&&!(shipSheet()||{}).sch)shipStart(b.dataset.shipstart||null)});
+document.addEventListener('change',e=>{const s=e.target;if(!s||s.id!=='t_crew'||!W||!sel||!sel.t)return;const m=M(),t=m.tokens.find(x=>x.id===sel.t);if(!t)return; // link a PC marker to a crew sheet
+ const v=s.value;push();if(!v){for(const [mm,x] of crewCopies(t.crew))if(x!==t){mm.tokens=mm.tokens.filter(y=>y!==x)}delete t.crew;delete t.cx;t.lk=null;delete t.lk;ui();return}
+ const c=crewChar(v);if(!c)return;for(const [mm,x] of crewCopies(v))if(x!==t)mm.tokens=mm.tokens.filter(y=>y!==x); // one marker per character: an older one goes
+ t.crew=c.id;t.cx=1;t.name=c.name;t.u=Date.now()+1;const p=crewPlaceAt(m,t.k);if(p){CREW.key[String(c.id)]=crewKey(p);crewReport(c.id,p);show(`${esc(c.name)} is linked to this marker; the Crew page shows ${esc(p.label)}.`)}else show(`${esc(c.name)} is linked, but this sheet is not on the starmap, so the position is not reported.`,1);ui()});
+addEventListener('hashchange',()=>{if(CX&&!SHIP&&/^#ship-/.test(location.hash||''))location.reload()}); // a ship link opened in a page already showing a world: start over in ship mode
+
 // ---------- group markers: details of each marker brought together on a coarser sheet ----------
 const levelName0=m=>(LEVELS[m.lvl].n||'this').toString().split(' ')[0]; // "Crawl", "Site" …
 function tokPop(id){const m=M(),x=m.tokens.find(t=>t.id===id);if(!x)return;let el=$('tokPop');if(!el){el=document.createElement('div');el.id='tokPop';el.className='pop';el.addEventListener('click',e=>{if(e.target===el)el.hidden=true});document.body.appendChild(el)} // everything about one marker
@@ -2932,7 +3002,7 @@ function inspector(){ // context editor: schematic box/path, token, shape or hex
  else if(sel&&sel.tg){const L=m.tokens.filter(x=>x.k===sel.tg&&(!player||!x.hidden));t=`${L.length} markers in hex ${lab(sel.tg)}`; // a group marker: its markers, each opening the full details
   o=`<p class="small" style="margin:0 0 6px">Markers placed on finer sheets meet in this hex at ${esc(levelName0(m))} scale. Click one for its details.</p><ul style="list-style:none;padding:0;margin:0">${L.map(x=>{const w=WEAPONS.find(a=>a[0]===x.weapon);return `<li style="margin:3px 0"><button type="button" data-tpop="${x.id}" style="width:100%;text-align:left"><span class="sw" style="background:${KINDS[x.kind].c};border-radius:50%"></span><b>${esc(x.name)}</b> <span class="small">${esc(KINDS[x.kind].n)}${w?' · '+esc(w[0]):''}${x.hidden&&!player?' · hidden':''}</span></button></li>`}).join('')}</ul>`}
  else if(sel&&sel.t){const k=m.tokens.find(x=>x.id===sel.t);if(k){t=KINDS[k.kind].n; // token editor
-  o=player?`<p><b>${esc(k.name)}</b></p>`:`${field('t_name','Name',k.name,'name')}<div class="row2"><div><label for="t_kind">Kind</label><select id="t_kind" data-f="kind" style="width:100%">${opts(Object.fromEntries(Object.entries(KINDS).map(([a,b])=>[a,b.n])),k.kind)}</select></div><div><label for="t_w">Weapon</label><select id="t_w" data-f="weapon" style="width:100%"><option value="">None</option>${WEAPONS.map(w=>`<option ${w[0]===k.weapon?'selected':''}>${w[0]}</option>`).join('')}</select></div></div>
+  o=player?`<p><b>${esc(k.name)}</b></p>${crewPick(k)}`:`${crewPick(k)}${field('t_name','Name',k.name,'name')}<div class="row2"><div><label for="t_kind">Kind</label><select id="t_kind" data-f="kind" style="width:100%">${opts(Object.fromEntries(Object.entries(KINDS).map(([a,b])=>[a,b.n])),k.kind)}</select></div><div><label for="t_w">Weapon</label><select id="t_w" data-f="weapon" style="width:100%"><option value="">None</option>${WEAPONS.map(w=>`<option ${w[0]===k.weapon?'selected':''}>${w[0]}</option>`).join('')}</select></div></div>
   ${CONTK.has(k.kind)?field('t_sp','Speed km/h',k.speed,'speed','number'):''}${k.kind==='vehicle'?`<label for="t_mob">Moves by</label><select id="t_mob" data-f="mob" style="width:100%">${Object.entries(MOB).map(([id,n])=>`<option value="${id}" ${(k.mob||'wheeled')===id?'selected':''}>${n}</option>`).join('')}</select>`:''}<label for="t_in">Within</label><select id="t_in" data-f="in" style="width:100%">${withinOpts(k)}</select>${withinChain(k).length>1?`<p class="small" style="margin:2px 0">Inside ${withinChain(k).map(esc).join(' › ')}</p>`:''}${carriedHTML(k)}<label class="chk"><input type="checkbox" data-f="hidden" ${k.hidden?'checked':''}> Hidden from players</label>${field('t_note','Note',k.note,'note')}
   <label for="t_imgf">Marker image</label><div style="display:flex;gap:8px;align-items:center">${tokImg(k)?`<img src="${tokImg(k)}" alt="" width="40" height="40" style="border-radius:6px;object-fit:cover">`:''}<input type="file" id="t_imgf" accept="image/*" style="min-width:0;flex:1"></div><p class="small" style="margin:2px 0">${k.img?'Its own picture.':W.kimg&&W.kimg[k.kind]?'Using the picture set for every '+KINDS[k.kind].n+'.':'Generic marker.'} Pictures are cropped square and saved with the world.</p><div class="bar">${k.img?`<button id="tImgDel">Remove picture</button><button id="tImgKind">Use for every ${KINDS[k.kind].n}</button>`:''}${W.kimg&&W.kimg[k.kind]?`<button id="tImgKindDel">Clear ${KINDS[k.kind].n} default</button>`:''}</div>
   <div class="bar">${m.parent?'<button id="tUp">Show on sheet above</button>':''}${m.lvl<LEVELS.length-1?'<button id="tDown">Show on this hex\'s sheet</button>':''}<button id="tDel">Remove</button></div>`}}
@@ -2947,7 +3017,7 @@ function inspector(){ // context editor: schematic box/path, token, shape or hex
   ${hexExtras(m,sel.k,h)}<label for="h_gm">GM notes</label><textarea id="h_gm" data-f="gm" rows="2">${esc(h.gm)}</textarea><label for="h_pl">Player notes</label><textarea id="h_pl" data-f="pl" rows="2">${esc(h.pl)}</textarea>${down}${h.nid&&m.lvl>=6?roomKeyHTML(m):''}`; o=geoLine+o}
  else if(m.lvl>=6&&roomNode(m)){const n=roomNode(m);t=`Room key · ${n.num}. ${esc(n.name||NKINDS[n.kind])}`;o=player?`<p><b>${n.num}. ${esc(n.name)}</b></p>`:roomKeyHTML(m,0)} // the room opened, for the Warden at the table
  else o='<p class="small">Click a hex, token or structure. Double-click a hex, or select it and press ▼, to open the sheet below; ▲ goes up a scale.</p>';
- $('insTitle').textContent=t; I.innerHTML=o}
+ o=(SHIP&&!sv?shipPicker():'')+o+crewHere(m); /* p145 */ $('insTitle').textContent=t; I.innerHTML=o}
 
 // ---------- events ----------
 const ptrs=new Map(); let pinch=null; // active pointers for two-finger zoom
@@ -2959,7 +3029,7 @@ svg.addEventListener('pointerdown',ev=>{ptrs.set(ev.pointerId,[ev.clientX,ev.cli
  if(nid&&stool==='select'&&!player){const s=sch(),n=s.nodes.find(x=>x.id===nid);push();drag.node=n;drag.n0=[n.x,n.y];drag.grp=isCont(n)?desc(n,s).map(x=>[x,x.x,x.y]):[];drag.excl=new Set([n.id]);if(isoView){isoLock=ISO;drag.z=zOf(n)}}return} // grab a box (a dome or level takes everything inside with it) // grab a box
  if(!player&&tool==='select'&&!ov){const rd=ev.target.closest?.('[data-rz]')?.dataset.rz,T=rd&&rzTarget(M());if(T){push();drag.rz={T,d:rd,mid:M().id,s0:{x:T.s.x,y:T.s.y,w:T.s.w,h:T.s.h},live:{...T.s}};return}} // a resize handle (p76)
  if(!player&&tool==='select'&&!ov&&M().lvl===LEVELS.length-4&&!M().zb){const f=crawlFacAt(M(),p);if(f){drag.fac=f;return}} // a site's icon or facility marker on a Crawl sheet: drag the whole site (before tokens on the same hex)
- if(!player&&!ov&&(tool==='select'||tool==='token')){const tid=ev.target.closest?.('[data-t]')?.dataset.t,tk=tid&&M().tokens.find(x=>x.id===tid);if(tk){drag.tok=tk;drag.tk0=tk.k;DRAGT=tk.id;return}} // grab a token to drag it
+ if(!ov&&(player||tool==='select'||tool==='token')){const tid=ev.target.closest?.('[data-t]')?.dataset.t,tk=tid&&M().tokens.find(x=>x.id===tid);if(tk&&(player?!!(CX&&tk.crew!=null&&crewMay(tk)):crewMay(tk))){drag.tok=tk; /* p145: on the website a player drags only their own crew */drag.tk0=tk.k;DRAGT=tk.id;return}} // grab a token to drag it
  if(!player&&tool==='select'&&!ov&&(M().lvl===LEVELS.length-3||M().lvl===LEVELS.length-4)&&!M().zb){const f=M().lvl===LEVELS.length-3?facAt(M(),p):crawlFacAt(M(),p);if(f){drag.fac=f;return}} // grab a whole facility (Site) or a site's hex (Crawl)
  if(!player&&tool==='select'&&!ov&&M().lvl===5){const sid=ev.target.closest?.('[data-s]')?.dataset.s,s0=sid&&M().shapes.find(x=>x.id===sid);if(s0&&s0.src==='sch'&&FPM.includes(s0.type)){push();drag.fp=fpGroup(M(),s0);return}} // grab a footprint
  if(!player&&(tool==='paint'||tool==='reveal'||tool==='overlay'||tool==='road'||tool==='river')&&!ev.target.closest?.('[data-sg]')){push();const k=pxToHex(p.x,p.y);if(M().hexes[k]){drag.rv=M().hexes[k].seen?0:1;brush(p)}}}); // brush starts painting
@@ -3190,7 +3260,7 @@ $('expMd').onclick=()=>{ // Obsidian markdown: log plus every schematic key
  dl(slug()+'-log.md',md,'text/markdown')};
 // ---------- boot ----------
 DEF.gap=8; DEF.corr=2; // schematic export defaults (metres); see register
-(async()=>{let ok=false,fresh=false; // boot: a planet named in the link, else the last world, else an older autosave, else the example
+(async()=>{let ok=false,fresh=false;{const shm=/^#ship-(.+)$/.exec(location.hash||'');if(shm&&CX){try{await shipBoot(decodeURIComponent(shm[1]));return}catch(e){console.warn('ship mode',e);document.body.classList.remove('shipmode');SHIP=null}}} /* p145: the Crew page's ship designer */ // boot: a planet named in the link, else the last world, else an older autosave, else the example
  try{await listWorlds();const hm=/^#planet-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/.exec(location.hash||''); // #planet-<system>-<body> from the starmap
   if(hm){const ho=await KV.get('handoff');let r=ho&&String(ho.sys)===hm[1]&&String(ho.bid)===hm[2]&&Date.now()-ho.t<3e5?ho:null;if(!r){const ix=await planetIndex();r=ix&&(ix.worlds||[]).find(w=>String(w.sys)===hm[1]&&String(w.bid)===hm[2])}
    if(r){await openPlanet(r,true);return}}
@@ -3198,7 +3268,8 @@ DEF.gap=8; DEF.corr=2; // schematic export defaults (metres); see register
  if(!ok){try{const v4=JSON.parse(localStorage.getItem('hexsurvey-v4')||'null');if(v4){adopt({W:JSON.parse(v4.j),cur:v4.cur});ok=true}}catch(e){}} // fallback copy
  if(!ok){try{const v2=JSON.parse(localStorage.getItem('hexsurvey-v2')||'null');if(v2&&v2.W&&v2.W.maps){adopt(v2);ok=true}}catch(e){}} // older single-world autosave
  if(!ok){sample();fresh=true}
- ui(); requestAnimationFrame(()=>{fit();if(fresh){const t=M().tokens[0];if(t)sel={t:t.id};ui()}})})(); // fit once the SVG has a size
+ ui(); requestAnimationFrame(()=>{fit();if(fresh){const t=M().tokens[0];if(t)sel={t:t.id};ui()}})})();
+if(CX&&!/^#ship-/.test(location.hash||''))crewInit(); // p145: crew positions on the website // fit once the SVG has a size
 $('pq').addEventListener('focus',()=>{PIDX=null}); $('pq').addEventListener('input',e=>searchPlanets(e.target.value)); // planet search (index re-read each time the box is used)
 $('pq').addEventListener('keydown',e=>{if(e.key==='Escape'){e.target.value='';$('pHits').hidden=true}});
 $('pHits').addEventListener('click',e=>{const b=e.target.closest('[data-ph]');if(!b)return;const r=$('pHits')._hits[+b.dataset.ph];$('pHits').hidden=true;$('pq').value='';if(r)openPlanet(r,true)}); // open the chosen planet
