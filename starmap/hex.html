@@ -584,7 +584,15 @@ function pinChain(m){m=baseOf_(m);const set=new Set([m]);Object.values(W.maps).f
  [...set].forEach(x=>{if(x.roomSheet&&W.maps[x.roomSheet])pinSurface(W.maps[x.roomSheet],0);let y=x;while(y&&y.lvl>=2){pinSurface(y,y.lvl<6);y=y.parent&&W.maps[y.parent.m]}})} // elevations of every hex on a sheet
 // ---------- scale: Continental and Regional hexes follow the planet's size ----------
 const niceKm=v=>{const e=Math.pow(10,Math.floor(Math.log10(v))),c=[1,2,2.5,5,10].map(x=>x*e);return c.reduce((a,b)=>Math.abs(Math.log(b/v))<Math.abs(Math.log(a/v))?b:a)}; // round to 1, 2, 2.5 or 5 × 10^n
-function scaleFor(rkm){const C=Math.max(100,niceKm(2*Math.PI*rkm/40));return[C*1000,regionalFor(C)*1000]} // Continental = about 1/40 of the circumference (Earth: 1,000 km), at least 100 km
+function scaleFor(rkm){return[CONTS,REGS]} // p144: Continental and Regional hexes are the same on every body (user instruction); worlds made before keep the scale they were made with
+const CONTS=2e6,REGS=2e5,CONTMIN=10; // p144: 2,000 km and 200 km hexes; Continental only where the whole surface holds at least ten of its hexes
+const contHexes=()=>{const r=(W&&W.planet&&+W.planet.radius)||6371,s=LEVELS[0].s/1000;return 4*Math.PI*r*r/(Math.sqrt(3)/2*s*s)}; // Continental hexes needed to cover the whole surface (sphere area / hex area, hex area = √3/2 × spacing²)
+const noCont=()=>!!W&&contHexes()<CONTMIN; // p144: too small a body for a Continental view: Orbit goes straight to Regional
+const CONTW=.3,CONTH=.2,REGW=.5,REGH=.35; // p144: a Regional sheet on a small body spans at most half the circumference across, 35 % up and down
+function regCap(){const c=2*Math.PI*((W&&W.planet&&+W.planet.radius)||6371)*1000,s=LEVELS[1].s;return[Math.max(4,Math.round(REGW*c/(.866*s))+1),Math.max(3,Math.round(REGH*c/s)+1)]}
+ // p144: a Continental sheet spans about 30 % of the circumference across and 20 % up and down, at most 14 × 9 hexes
+function contGrid(){const c=2*Math.PI*((W&&W.planet&&+W.planet.radius)||6371)*1000,s=LEVELS[0].s;return[Math.max(4,Math.min(14,Math.round(CONTW*c/(.866*s))+1)),Math.max(3,Math.min(9,Math.round(CONTH*c/s)+1))]} // columns are 0.866 spacings apart on a flat-top sheet
+function contEntry(m,la,lo){if(!noCont()||!m||m.lvl!==0)return m;let k=midHex(m);if(la!=null){geo(m);const[x,y]=xyFrom(m.lat0,m.lon0,la,lo),[mx,my]=midPx(m),q=pxToHex(mx+x*H/LEVELS[0].s,my+y*H/LEVELS[0].s);if(m.hexes[q])k=q}return drill(m,k)||m} // p144: on a small body the sheet a user opens is the Regional one under the point
 function regionalFor(C){return C/10>=REG_MIN?C/10:niceKm(Math.sqrt(C*LEVELS[2].s/1000))} // Regional (km) = a tenth of Continental, but on small bodies the midpoint (geometric mean) between Continental and the 10 km Survey hex, so no two levels share a scale
 const REG_MIN=30; // smallest Regional hex in km before the midpoint rule takes over (3 × Survey; documented choice)
 function fixScale(){const s=W.scale;if(!s||s[1]>=2*LEVELS[2].s)return 0;Object.values(W.maps).forEach(m=>{if(!m.g0&&m.parent)m.g0=grid0(m);m.full=1}); // older world whose Regional hex was no bigger than Survey: keep every existing sheet exactly as it is ...
@@ -597,8 +605,8 @@ function genCont(lat0,lon0,cols,rows){ // continental sheet centred on a point o
 function drill(m,k){ // open (or create) the child map for hex k of map m
  const h=m.hexes[k]; if(h.child&&W.maps[h.child])return W.maps[h.child]; // reuse an existing child
  if(m.lvl>=LEVELS.length-1)return null; // Room is the bottom of the ladder
- const n=Math.min(GRIDMAX,LEVELS[m.lvl].s/LEVELS[m.lvl+1].s), rows=Math.max(2,Math.round(n)+1), cols=Math.max(2,Math.round(n*1.33)+1); // children per parent width; cols wider for flat-top geometry
- const c=mkMap(m.lvl+1,{m:m.id,k},cols,rows); c.name=(m.name?m.name+' › ':'')+lab(k); W.maps[c.id]=c; geo(c); // name from the parent hex label; anchor offsets
+ const n=Math.min(GRIDMAX,LEVELS[m.lvl].s/LEVELS[m.lvl+1].s), rows=Math.min(Math.max(2,Math.round(n)+1),m.lvl===0&&noCont()?regCap()[1]:99), cols=Math.min(Math.max(2,Math.round(n*1.33)+1),m.lvl===0&&noCont()?regCap()[0]:99); // children per parent width; cols wider for flat-top geometry (p144: capped on small bodies)
+ const c=mkMap(m.lvl+1,{m:m.id,k},cols,rows); if(m.lvl===0&&noCont())c.g0=[cols,rows]; /* p144 */ c.name=(m.name?m.name+' › ':'')+lab(k); W.maps[c.id]=c; geo(c); // name from the parent hex label; anchor offsets
  c.hexes=baseHexes(c); h.child=c.id; featDown(m,c); typeFeatures(c); /* p117: typeFeatures lays the rivers in after the marks */ liftLakes(c); shoreStamp(c); /* p139 */ return c; // generate its hexes, features for this planet type, link
 }
 const grid0=m=>{if(m.g0)return m.g0;if(!m.parent)return[m.cols,m.rows];const p=W.maps[m.parent.m],n=LEVELS[p.lvl].s/LEVELS[m.lvl].s;return[Math.max(2,Math.round(Math.min(GRIDMAX,n)*1.33)+1),Math.max(2,Math.round(Math.min(GRIDMAX,n))+1)]} // the grid a sheet was first made with (drill sizes it from the scale ratio)
@@ -814,7 +822,7 @@ function buildSite(st){if(st.sheet&&W.maps[st.sheet])return; const[cm,ck]=toCraw
  if(!sh.sch||!sh.sch.nodes.length){const g={...gen(),cat:st.cat,type:st.kind||Object.keys(FTYPES).find(t=>FTYPES[t].cat===st.cat),seed:st.seed||1};g.state={derelict:'derelict',crash:'derelict',facility:'operational'}[st.cat]||'abandoned';sh.sch=genFacility(genOpts({...g,setting:'auto',dome:'auto'},sh));const c=cur;cur=sh.id;arrange();cur=c;exportSch(sh)}} // and a generated schematic, ready to edit
 let pendingSite=null, chipDrag=null, isoView=false, addKind='room', addMenu=false; // box kind the Add box tool draws; its pick list open? // a schematic waiting to be placed; the Add site chip being dragged
 function crewBelow(id){const m=W.maps[id];if(!m)return 0;if(m.tokens.some(t=>t.kind==='pc'))return 1;return Object.values(m.hexes).some(h=>h.child&&crewBelow(h.child))} // does this map or any child hold crew?
-function findLand(){seed=99;for(let i=0;i<400;i++){const la=(rnd()-.5)*1.4,lo=(rnd()*2-1)*Math.PI,e=elevLL(la,lo,9);if(e>300&&e<1600)return genCont(la,lo,14,9)}return genCont(0,0,14,9)} // a continental sheet centred on low ground
+function findLand(){seed=99;for(let i=0;i<400;i++){const la=(rnd()-.5)*1.4,lo=(rnd()*2-1)*Math.PI,e=elevLL(la,lo,9);if(e>300&&e<1600)return genCont(la,lo,...contGrid())}return genCont(0,0,...contGrid())} // a continental sheet centred on low ground
 function landHex(m){const c=midHex(m);return Object.keys(m.hexes).filter(k=>m.hexes[k].t!=='water'&&!m.hexes[k].out).sort((a,b)=>hd(a,c)-hd(b,c))[0]||c} // nearest dry hex to the middle
 function sampleOrbits(){const O=(name,kind,peri,apo,inc,raan,argp,m0)=>({id:uid(),name,kind,peri,apo,inc,raan,argp,m0}); // example tracked objects (km altitudes, degrees)
  return [O('Our ship (parking orbit)','ship',420,440,28,40,0,0),O('Survey sat SV-2','satellite',780,800,97,120,0,90),O('Relay sat (stationary)','satellite',39500,39500,0,0,0,200),O('Derelict hulk','derelict',600,9000,63,250,270,30),O('Station remnant','station',1500,1600,51,300,0,140)]}
@@ -889,7 +897,7 @@ function applyStar(r){ // copy a planet's physical numbers from the starmap, whi
 function planetWorld(r){ // a fresh world for a starmap planet
  const sd=String(r.sys)+'-'+r.bid,hs=sd.split('').reduce((a,ch)=>a*31+ch.charCodeAt(0)>>>0,7)%1e6||1; // repeatable surface seed per planet
  W={v:3,name:(r.name||'Planet')+(r.sysName?' · '+r.sysName:''),maps:{},root:null,clock:6*3600,log:[],ch:{...DEF},mods:{},lost:0,planet:{...PDEF,name:r.name||'Planet',seed:hs,hydro:hydroFor(r.type||'')},orbits:[],sites:[]}; // empty world
- applyStar(r); W.scale=scaleFor(W.planet.radius); applyScale(); const m=findLand(); typeFeatures(m); m.name='Continental 1'; W.maps[m.id]=m; W.root=m.id; cur=m.id; hist=[]; BAKS=[]} // first continental sheet on low ground
+ applyStar(r); W.scale=scaleFor(W.planet.radius); applyScale(); const m=findLand(); typeFeatures(m); m.name='Continental 1'; W.maps[m.id]=m; W.root=m.id; cur=contEntry(m).id; hist=[]; BAKS=[]} // first continental sheet on low ground
 async function openPlanet(r,fresh){ // open (or start) the hex world for a starmap planet
  try{await flush()}catch(e){} const k='world:'+r.sys+'-'+r.bid; let had=false; try{had=await openKey(k)}catch(e){}
  if(!had&&r.name){const old=WORLDS.find(w=>w.link&&String(w.link.sys)===String(r.sys)&&w.link.name===r.name);if(old){try{had=await openKey(old.k);if(had){applyStar(r);await KV.del(old.k);await KV.set('hexbak:'+k,BAKS)}}catch(e){}}} // same planet under an older body id (an unsaved system gets new ids): carry the world over
@@ -923,7 +931,7 @@ function zoomAt(f,px,py){const m=M(),b=fullBox(m); // zoom by factor f around a 
  if(Math.abs(f-1)<1e-6)return;
  view={x:px-(px-view.x)*f,y:py-(py-view.y)*f,w:view.w*f,h:view.h*f};setVB()} // ordinary zoom
 const ZOUT=2.7; // widest zoom, in sheet widths (p95)
-function goUp(){const m=M();if(!m.parent){setOrbit(true);ui();return}cur=m.parent.m;sel=null;meas=[];ui();centreOn(m.parent.k,9)} // up one level, centred on the hex we came from
+function goUp(){const m=M();if(!m.parent||(noCont()&&m.lvl===1)){setOrbit(true);ui();return} /* p144: no Continental view on a small body */cur=m.parent.m;sel=null;meas=[];ui();centreOn(m.parent.k,9)} // up one level, centred on the hex we came from
 function selHex(m){if(!sel||sv||!m)return null;if(sel.k)return m.hexes[sel.k]?sel.k:null; // the hex a selection stands for, when opening the sheet below
  if(sel.t){const t=m.tokens.find(x=>x.id===sel.t);return t&&m.hexes[t.k]?t.k:null} // a token: its hex
  const x=sel.s&&m.shapes.find(z=>z.id===sel.s);if(!x)return null;if(x.src==='sch'){const F=Object.values(W.maps).find(z=>z.schFrom===baseOf_(m).id);if(F&&F.parent&&F.parent.m===baseOf_(m).id)return F.parent.k} // a Site footprint: the hex holding its facility sheet // a structure: prefer a hex under it that already has a sheet below, else its middle
@@ -1285,10 +1293,11 @@ const GHX=new Map(); // surrounding ground per sheet (p95)
 const EXTP=.9,VIRTC=new Map(),EXTC=new Map(); // ring width in sheet sizes; caches of virtual neighbours and extended sheets (p97)
 const ghostOK=m=>!player&&!!m&&!m.zb&&!m.orb&&!subsurf(m)&&!!m.cols; /* p129: Room sheets too, drilled or opened on a room */ // sheets that show the ground around them
 function virtSheet(p,pk){const ph=p.hexes[pk];if(!ph||p.lvl>=LEVELS.length-1)return null; /* p129: Facility hexes too, as plain 1 m ground */if(ph.child&&W.maps[ph.child])return W.maps[ph.child]; // a sheet for parent hex pk as drilling would make it (not stored)
- const P=W.planet,nb=[pk,...[0,1,2,3,4,5].map(i=>nbr(pk,i))].map(k=>{const h=p.hexes[k];return h?[h.t,h.road,h.riv,h.p,h.pc,h.lk].join(','):''}).join(';'),key=[p.id,pk,P.seed,P.cls,P.hydro,P.tmin,P.tmax,P.life,nb,(p.rvl||[]).length].join('|'),hit=VIRTC.get(p.id+'|'+pk);if(hit&&hit.key===key)return hit.v;
+ const P=W.planet,nb=[pk,...[0,1,2,3,4,5].map(i=>nbr(pk,i))].map(k=>{const h=p.hexes[k];return h?[h.t,h.road,h.riv,h.p,h.pc,h.lk].join(','):''}).join(';'),key=[p.id,pk,P.seed,P.cls,P.hydro,P.tmin,P.tmax,P.life,nb,(p.rvl||[]).length].join('|'),hit=VIRTC.get(p.id+'|'+pk);if(hit&&hit.key===key){VIRTC.delete(p.id+'|'+pk);VIRTC.set(p.id+'|'+pk,hit);return hit.v} /* p144: least recently used */
  const n=Math.min(GRIDMAX,LEVELS[p.lvl].s/LEVELS[p.lvl+1].s),rows=Math.max(2,Math.round(n)+1),cols=Math.max(2,Math.round(n*1.33)+1),v=mkMap(p.lvl+1,{m:p.id,k:pk},cols,rows);v.id='v~'+p.id+'~'+pk;v.virt=1;if(p.virt)v._pv=p;geo(v);
  const sd=seed;try{v.hexes=baseHexes(v);featDown(p,v,false);stampPolys(v)}catch(e){v.hexes=v.hexes||{}}seed=sd; // generation as in drill (cover, lakes, roads and rivers from above); the shared random seed is put back
- VIRTC.set(p.id+'|'+pk,{key,v});if(VIRTC.size>300)VIRTC.delete(VIRTC.keys().next().value);return v}
+ VIRTC.set(p.id+'|'+pk,{key,v});if(VIRTC.size>VIRTMAX)VIRTC.delete(VIRTC.keys().next().value);return v}
+const VIRTMAX=2500; // p144: virtual sheets kept (was 300)
 function extOf(m){if(!ghostOK(m))return null;geo(m);const P=W.planet,sibs=Object.values(W.maps).filter(s=>s!==m&&s.lvl===m.lvl&&!s.zb&&!s.orb&&!s.virt&&s.hexes&&!subsurf(s)); // the sheet with the ground around it (p97)
  const key=[hist.length,Object.keys(W.maps).length,Object.keys(m.hexes).length,P.seed,P.cls,P.hydro,P.tmin,P.tmax,P.life,(m.rvl||[]).length,player].join('|'),hit=EXTC.get(m.id);if(hit&&hit.key===key)return hit.X;
  const X={id:m.id+'~x',lvl:m.lvl,parent:m.parent,po:m.po,g0:m.g0||grid0(m),ox:m.ox,oy:m.oy,mx:m.mx,my:m.my,cols:m.cols,rows:m.rows,sparse:m.sparse,z:m.z,ext:1,base:m,rvl:m.rvl,sibs,hexes:{},shapes:[],tokens:[]};
@@ -2072,8 +2081,8 @@ function readout(){const P=W.planet,ve=Math.sqrt(2*P.g*9.80665*P.radius*1000)/10
 function globeLL(ex,ey){const cv=$('globe'),b=cv.getBoundingClientRect(),w=b.width,h=b.height,cx=w*.42,cy=h*.55,S=Math.min(w,h)*.3*cam.zoom,a=(ex-b.left-cx)/S,bb=-(ey-b.top-cy)/S,q=a*a+bb*bb;if(q>=1)return null; // screen point to lat/lon on the planet
  const d=Math.sqrt(1-q),{c,r,u}=camBasis(),P=[0,1,2].map(i=>a*r[i]+bb*u[i]+d*c[i]);return[Math.asin(P[2]),((Math.atan2(P[1],P[0])-rotAng()+3*Math.PI)%(2*Math.PI))-Math.PI]}
 function openAt(la,lo){ // open the continental sheet that covers a point, or start one there
- for(const m of Object.values(W.maps).filter(m=>m.lvl===0)){const[x,y]=xyFrom(m.lat0,m.lon0,la,lo),[mx,my]=midPx(m),k=pxToHex(mx+x*H/LEVELS[0].s,my+y*H/LEVELS[0].s);if(m.hexes[k]){setOrbit(false);cur=m.id;sel={k};ui();centreOn(k,8);return}} // existing sheet
- push(); const m=genCont(la,lo,10,7),n=Object.values(W.maps).filter(x=>x.lvl===0).length+1; typeFeatures(m); m.name='Continental '+n; W.maps[m.id]=m; log(`Opened continental sheet ${n} at ${(la*180/Math.PI).toFixed(1)}°, ${(lo*180/Math.PI).toFixed(1)}°.`); setOrbit(false); cur=m.id; sel={k:midHex(m)}; ui(); fit()} // new sheet
+ for(const m of Object.values(W.maps).filter(m=>m.lvl===0)){const[x,y]=xyFrom(m.lat0,m.lon0,la,lo),[mx,my]=midPx(m),k=pxToHex(mx+x*H/LEVELS[0].s,my+y*H/LEVELS[0].s);if(m.hexes[k]){setOrbit(false);if(noCont()){const c=contEntry(m,la,lo);cur=c.id;sel=null;ui();fit();return}cur=m.id;sel={k};ui();centreOn(k,8);return}} // existing sheet (p144: its Regional sheet on a small body)
+ push(); const m=genCont(la,lo,...contGrid()),n=Object.values(W.maps).filter(x=>x.lvl===0).length+1; typeFeatures(m); m.name='Continental '+n; W.maps[m.id]=m; log(`Opened continental sheet ${n} at ${(la*180/Math.PI).toFixed(1)}°, ${(lo*180/Math.PI).toFixed(1)}°.`); setOrbit(false); if(noCont()){cur=contEntry(m,la,lo).id;sel=null}else{cur=m.id; sel={k:midHex(m)}} ui(); fit()} // new sheet
 function setOrbit(on){if(on)refreshStacks();ov=on;sv=false;$('globe').hidden=!on;$('readout').hidden=!on;$('map').style.visibility=on?'hidden':'';$('wrap').classList.toggle('orbit',on);if(on){sel=null;lastTs=0;if(!raf)raf=requestAnimationFrame(frame)}} // switch views
 
 // ---------- interface ----------
@@ -2084,10 +2093,11 @@ function ui(){ // rebuild every panel from state, then draw
  if(!ov)inheritOv(M()); // features of the parent hex reach this sheet
  const m=M(),lv=m.lvl,io=L().io; $('worldName').value=W.name; $('viewBtn').setAttribute('aria-pressed',player); if(io!=='in')sv=false; // header; schematic only at site/facility
  const chain=[];for(let x=m;x;x=x.parent?W.maps[x.parent.m]:null)chain.unshift(x); // ancestors, root first
- $('ladder').innerHTML=`<button data-lv="-1" class="${ov?'here':''}" title="Orbital overview"><b>Orbit</b>whole planet</button>`+LEVELS.map((l,i)=>{const isOrb=!ov&&baseOf_(M()).orb,here=!ov&&i===lv,up=(ov||i<lv)&&!(isOrb&&i<lv), /* a ship's deck plan has no planet scales above it */down=!ov&&i===lv+1&&!sv&&(!!selHex(M())||(i===LEVELS.length-1&&!!roomBox(M())));return `<button data-lv="${i}" class="${here?'here':''}" ${here||up||down?'':'disabled'} title="${ov?'Back to the sheet':up?'Go up':down?(selHex(M())?'Open the selected hex':'Open the room view of this facility'):''}"><b>${l.n}</b>${fm(l.s)} hex</button>`}).join(''); // scale ladder with the orbit view on top
- $('crumb').innerHTML='<a data-go="orbit">Orbit</a>'+(ov?'':' › '+chain.map((x,i)=>`<a data-go="${x.id}">${LEVELS[x.lvl].n}${x.parent?' '+lab(x.parent.k):x.name?' '+esc(x.name):''}</a>`).join(' › ')+(sv?' › schematic':'')); // breadcrumb
+ $('ladder').innerHTML=`<button data-lv="-1" class="${ov?'here':''}" title="Orbital overview"><b>Orbit</b>whole planet</button>`+LEVELS.map((l,i)=>{if(i===0&&noCont())return ''; /* p144: no Continental scale on a small body */const isOrb=!ov&&baseOf_(M()).orb,here=!ov&&i===lv,up=(ov||i<lv)&&!(isOrb&&i<lv), /* a ship's deck plan has no planet scales above it */down=!ov&&i===lv+1&&!sv&&(!!selHex(M())||(i===LEVELS.length-1&&!!roomBox(M())));return `<button data-lv="${i}" class="${here?'here':''}" ${here||up||down?'':'disabled'} title="${ov?'Back to the sheet':up?'Go up':down?(selHex(M())?'Open the selected hex':'Open the room view of this facility'):''}"><b>${l.n}</b>${fm(l.s)} hex</button>`}).join(''); // scale ladder with the orbit view on top
+ $('ladder').style.gridTemplateColumns=noCont()&&!matchMedia('(max-width:700px)').matches?'repeat(6,minmax(0,1fr))':''; /* p144 */
+ $('crumb').innerHTML='<a data-go="orbit">Orbit</a>'+(ov?'':' › '+chain.filter(x=>!(noCont()&&x.lvl===0)).map((x,i)=>`<a data-go="${x.id}">${LEVELS[x.lvl].n}${x.parent?' '+lab(x.parent.k):x.name?' '+esc(x.name):''}</a>`).join(' › ')+(sv?' › schematic':'')); // breadcrumb
  if(ov){ // orbit view: its own controls, then stop
-  $('tools').innerHTML=[1,60,600,3600].map(x=>`<button data-warp="${x}" aria-pressed="${warp===x}">×${x}</button>`).join('')+'<button id="oAdd">Add tracked object</button><span class="small" style="align-self:center">Drag to turn, wheel to zoom. Click land to open a continental sheet.</span>';
+  $('tools').innerHTML=[1,60,600,3600].map(x=>`<button data-warp="${x}" aria-pressed="${warp===x}">×${x}</button>`).join('')+'<button id="oAdd">Add tracked object</button><span class="small" style="align-self:center">Drag to turn, wheel to zoom. Click land to open a '+(noCont()?'regional':'continental')+' sheet.</span>';
   $('sub').hidden=true; $('actions').innerHTML=''; $('mods').innerHTML='<p class="small" style="margin:4px 0">Orbits are Keplerian two-body motion (Newton\'s gravitation, μ = gR²). Time warp only moves the view; the game clock is unchanged.</p>';
   $('clock').textContent=`Day ${day(W.clock)} · ${hhmm(W.clock)}`;$('clockSub').textContent='Orbital overview';$('watches').innerHTML='';
   $('legend').innerHTML='<span style="color:#b38600">◆ ship</span><span style="color:#2a8fa8">◆ satellite</span><span style="color:#2f8f5a">◆ station</span><span style="color:#c8231c">◆ derelict</span><span>· debris</span><span>□ continental sheet</span><span>○ crew</span><span>bright lines: coast and contours</span>';
@@ -3027,8 +3037,8 @@ function sheetAround(p,X,Y,dp){geo(p);const k=sheetHex(p,X,Y);if(okHex(p,k))retu
  return null}
 
 function goOver(i){const m=M();if(zoneOK(m)&&navOK(m)){zonePan(i);return} /* p140: small steps */const c=overSheet(m,i);if(!c){show(`No sheet to the ${EDN[i]}: the ${LEVELS[Math.max(0,m.lvl-1)].n} sheet above ends there.`,1);return}
- cur=c.id;sel=null;ui();fit();show(`Moved one ${m.lvl?LEVELS[m.lvl-1].n+' hex':'Continental sheet'} ${EDN[i]}: <b>${esc(c.name||LEVELS[c.lvl].n)}</b>. Click past any edge to keep going; the breadcrumb goes back up.`)} // navigate
-function edgeSVG(m){if(!navOK(m))return '';const b=zoneExt(m), /* p140 */cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2,hw=(b.x1-b.x0)/2+16,hh=(b.y1-b.y0)/2+16,nm=m.lvl?LEVELS[m.lvl-1].n+' hex':'Continental sheet'; // six arrows just outside the sheet
+ cur=c.id;sel=null;ui();fit();show(`Moved one ${m.lvl===1&&noCont()?'2,000 km step':m.lvl?LEVELS[m.lvl-1].n+' hex':'Continental sheet'} ${EDN[i]}: <b>${esc(c.name||LEVELS[c.lvl].n)}</b>. Click past any edge to keep going; the breadcrumb goes back up.`)} // navigate
+function edgeSVG(m){if(!navOK(m))return '';const b=zoneExt(m), /* p140 */cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2,hw=(b.x1-b.x0)/2+16,hh=(b.y1-b.y0)/2+16,nm=m.lvl===1&&noCont()?'2,000 km step':m.lvl?LEVELS[m.lvl-1].n+' hex':'Continental sheet'; /* p144 */ // six arrows just outside the sheet
  return EDA.map((a,i)=>{const x=cx+Math.cos(a)*hw,y=cy+Math.sin(a)*hh,d=a*180/Math.PI;return `<g data-edge="${i}" class="edgenav" style="cursor:pointer"><title>Next ${nm} to the ${EDN[i]}</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="var(--bg)" stroke="var(--mute)" stroke-width="1.2"/><path d="M-3.5 -5.5L4 0L-3.5 5.5" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${d.toFixed(0)})" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/></g>`}).join('')}
 let LASTC=null;const DBL_MS=450; // last click (time, sheet, hex) and the double-click window in ms (documented choice: a little above the common 400–500 ms system default)
 function openRoom(p,nid){const c=roomSheet(p,nid);if(!c){show('No footprints on this sheet yet: open the Schematic and export it to the hex sheet first.',1);return}cur=c.id;sel=null;if(sv)toggleSch();ui();fit();if(nid)fitFocus(c);show(`Room view of ${esc(p.name||'the facility')}${nid?'':' (whole facility)'}. Toggle <b>Footprints</b> for the outline; the breadcrumb goes back up.`)} // open the 1 m Room sheet, on one box or the whole facility
@@ -3091,7 +3101,7 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b
  else if(b.id==='oAdd'){push();const o={id:uid(),name:'Contact '+(W.orbits.length+1),kind:'satellite',peri:500,apo:700,inc:45,raan:Math.round(Math.random()*360),argp:0,m0:0};W.orbits.push(o);sel={o:o.id};ui()} // new tracked object
  else if(b.id==='oDel'){push();W.orbits=W.orbits.filter(o=>o.id!==sel.o);sel=null;ui()}
  else if(D.lv&&+D.lv===-1){if(sv)toggleSch();setOrbit(true);ui()} // orbit view
- else if(D.lv&&ov){setOrbit(false);ui();fit()} // back from orbit to the current sheet
+ else if(D.lv&&ov){setOrbit(false);if(noCont()&&M().lvl===0)cur=contEntry(M()).id;ui();fit()} // back from orbit to the current sheet
  else if(D.lv){const i=+D.lv,m=M();if(i<m.lvl){let x=m;while(x.lvl>i)x=W.maps[x.parent.m];const from=m;cur=x.id;sel=null;ui();fit()}else if(i===m.lvl)fit();else if(selHex(m))goDown(selHex(m));else if(i===LEVELS.length-1&&m.lvl===i-1){const fs=sel&&sel.s&&m.shapes.find(x=>x.id===sel.s);openRoom(m,fs&&fs.nid||null)}} // Room tab: the selected footprint's room, or the whole facility
  else if(b.id==='schOpen'||b.id==='schBack')toggleSch();
  else if(b.id==='tenBox'){push();tenBoxes();schChanged();ui();fitSch()} else if(b.id==='arrBtn'){push();arrange();schChanged();ui();fitSch()}
@@ -3152,7 +3162,7 @@ $('zIn').onclick=()=>{if(ov){cam.zoom=Math.min(6,cam.zoom*1.3);return}const c={x
 $('zOut').onclick=()=>{if(ov){cam.zoom=Math.max(.35,cam.zoom/1.3);return}const c={x:view.x+view.w/2,y:view.y+view.h/2};sv?zoomPlain(1.4,c):zoomAt(1.4,c.x,c.y)}; // orbit view zooms the camera
 $('zFit').onclick=()=>ov?(cam.zoom=1):sv?fitSch():fit();
 $('zUp').onclick=()=>{if(ov||$('zUp').disabled)return;if(sv){sv=false}goUp()}; // up one scale (p95)
-$('zDown').onclick=()=>{if($('zDown').disabled)return;if(ov){setOrbit(false);cur=W.root||cur;ui();fit();return}const k=selHex(M());if(k)goDown(k)}; // into the selected hex, or back down from orbit
+$('zDown').onclick=()=>{if($('zDown').disabled)return;if(ov){setOrbit(false);cur=W.root||cur;if(W.maps[cur]&&!W.maps[cur].parent)cur=contEntry(W.maps[cur]).id;ui();fit();return}const k=selHex(M());if(k)goDown(k)}; // into the selected hex, or back down from orbit
 function scaleBtns(){const u=$('zUp'),d=$('zDown');if(!u||!d)return;const m=M();u.disabled=!!ov||!m;d.disabled=ov?false:!m||sv||m.lvl>=LEVELS.length-1||!selHex(m)} // greyed when there is nowhere to go
 $('crumb').addEventListener('click',ev=>{const id=ev.target.dataset?.go;if(id==='orbit'){if(sv)toggleSch();setOrbit(true);ui();return}if(id&&W.maps[id]){if(sv)toggleSch();setOrbit(false);cur=id;sel=null;ui();fit()}}); // breadcrumb jumps
 const gv=$('globe'); let gd=null; // globe drag state
@@ -3165,7 +3175,7 @@ gv.addEventListener('pointerup',ev=>{const g=gd;gd=null;if(!g||g.moved)return;co
 gv.addEventListener('pointerleave',()=>{hoverLL=null});
 gv.addEventListener('wheel',ev=>{ev.preventDefault();cam.zoom=Math.max(.35,Math.min(6,cam.zoom*(ev.deltaY>0?1/1.15:1.15)))},{passive:false}); // zoom
 $('logAdd').onclick=()=>{const v=$('logNote').value.trim();if(v){push();log(v);$('logNote').value='';ui()}}; // manual log line
-$('newWorld').onclick=()=>{push();W={v:3,name:'New world',maps:{},root:null,clock:0,log:[],ch:{...DEF},mods:{},lost:0,planet:{...PDEF,name:'New world',seed:Math.floor(Math.random()*1e6)},orbits:[]};W.scale=scaleFor(W.planet.radius);applyScale();calibrate();const r=findLand();typeFeatures(r);W.maps[r.id]=r;W.root=r.id;cur=r.id;sel=null;sv=false;setOrbit(true);ui();$('saveMsg').textContent='New world. Undo brings the old one back.'}; // fresh world
+$('newWorld').onclick=()=>{push();W={v:3,name:'New world',maps:{},root:null,clock:0,log:[],ch:{...DEF},mods:{},lost:0,planet:{...PDEF,name:'New world',seed:Math.floor(Math.random()*1e6)},orbits:[]};W.scale=scaleFor(W.planet.radius);applyScale();calibrate();const r=findLand();typeFeatures(r);W.maps[r.id]=r;W.root=r.id;cur=contEntry(r).id;sel=null;sv=false;setOrbit(true);ui();$('saveMsg').textContent='New world. Undo brings the old one back.'}; // fresh world
 let DL=null; window.claude?.use?.('downloads').then(x=>DL=x).catch(()=>{}); // claude.ai downloads capability; null offline
 async function dl(name,text,type){if(DL){try{await DL.save({filename:name,data:text});$('saveMsg').textContent='Saved '+name}catch(e){$('saveMsg').textContent=e?.code==='declined'?'Save cancelled.':'Saving is not available here.'}return} // artifact path
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();$('saveMsg').textContent='Saved '+name} // offline path
