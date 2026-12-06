@@ -282,8 +282,9 @@ grant execute on function public.player_names() to authenticated;
 -- crew_records: shared crew assets (kind 'asset': ship, warrants, contracts, land, investments...) and NPC profiles (kind 'npc').
 create table if not exists public.crew_records (
   id uuid primary key default gen_random_uuid(),
-  -- 'asset' or 'npc'.
-  kind text not null check (kind in ('asset', 'npc')),
+  -- 'asset', 'npc', 'company' (the crew's company profile, ledger and ship's service history), 'ai' (the ship's AI profile),
+  -- 'fragment' (a piece of the AI's buried past; GM only until revealed) or 'log' (the ship's log, written in the AI's voice).
+  kind text not null,
   -- the record itself as JSON; capped at 100 KB.
   data jsonb not null default '{}'::jsonb check (octet_length(data::text) < 100000),
   -- true hides the whole record from players (only GMs on duty and the owner may set it or see it).
@@ -294,6 +295,9 @@ create table if not exists public.crew_records (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+-- the allowed kinds, as a named check so a rerun can widen it on a table made by an earlier version (ALTER TABLE docs).
+alter table public.crew_records drop constraint if exists crew_records_kind_check;
+alter table public.crew_records add constraint crew_records_kind_check check (kind in ('asset', 'npc', 'company', 'ai', 'fragment', 'log'));
 alter table public.crew_records enable row level security;
 revoke all on public.crew_records from anon;
 grant select, insert, update, delete on public.crew_records to authenticated;
@@ -307,15 +311,27 @@ create policy "crew_records: read" on public.crew_records for select to authenti
   using (not gm_only or (select public.is_gm()) or (select public.is_owner()));
 drop policy if exists "crew_records: add" on public.crew_records;
 -- anyone logged in may add a record as themselves; only the GM on duty or the owner may add a GM-only one.
+-- the AI's profile, its fragments and the ship's log are the GM's voice: only the GM on duty or the owner may add them.
 create policy "crew_records: add" on public.crew_records for insert to authenticated
-  with check (created_by = (select auth.uid()) and (not gm_only or (select public.is_gm()) or (select public.is_owner())));
+  with check (created_by = (select auth.uid())
+    and ((not gm_only and kind in ('asset', 'npc', 'company')) or (select public.is_gm()) or (select public.is_owner())));
 drop policy if exists "crew_records: edit" on public.crew_records;
 -- assets are shared crew property: any logged-in account may update them; NPCs: whoever added them, the GM on duty, the owner.
 -- GM-only stays the GM's and owner's to set.
+-- The company record (profile, ledger, service history) is shared the same way as assets. The AI, fragments and log: GM on duty or owner.
 create policy "crew_records: edit" on public.crew_records for update to authenticated
-  using (kind = 'asset' and not gm_only or created_by = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()))
-  with check (not gm_only or (select public.is_gm()) or (select public.is_owner()));
+  using ((kind in ('asset', 'company') and not gm_only) or (kind in ('asset', 'npc', 'company') and created_by = (select auth.uid()))
+    or (select public.is_gm()) or (select public.is_owner()))
+  with check ((not gm_only and kind in ('asset', 'npc', 'company')) or (select public.is_gm()) or (select public.is_owner()));
 drop policy if exists "crew_records: delete" on public.crew_records;
 -- deleting: whoever added it, the GM on duty, or the owner.
 create policy "crew_records: delete" on public.crew_records for delete to authenticated
   using (created_by = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()));
+
+-- crew_players(): usernames of the accounts that play (or played) a crew member, for the player records on the Crew page
+-- (any login; only accounts that own a character sheet are listed).
+create or replace function public.crew_players() returns table (id uuid, username text)
+  language sql stable security definer set search_path = ''
+  as $$ select distinct u.id, split_part(u.email, '@', 1) from auth.users u join public.characters c on c.player = u.id order by 2 $$;
+revoke execute on function public.crew_players() from public, anon;
+grant execute on function public.crew_players() to authenticated;

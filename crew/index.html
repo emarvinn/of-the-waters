@@ -2,7 +2,8 @@
 layout: default
 title: Crew
 ---
-<!-- Crew: the crew roster for everyone, and full character sheets for logged-in players and GMs, saved in Supabase
+<!-- Crew: the company that outlives its crew. Tabs: Company, Ship & AI, Personnel, Memorial, Assets & ledger, Contacts (NPCs),
+     Ship's log. Personnel: the crew roster for everyone, and full character sheets for logged-in players and GMs, saved in Supabase
      (table characters, rules in supabase/setup.sql) so they stay in step during and between sessions.
      Sheet fields follow the Mothership 1e Player's Survival Guide (character creation pp. 4-6, skills pp. 22-23, panic p. 21)
      and the Warden's Operations Manual; only game terms appear here, never rulebook text (page references instead).
@@ -77,15 +78,65 @@ title: Crew
 .gmo{font:600 10px/1 var(--f-mono);letter-spacing:.1em;color:var(--void);background:var(--warm);border-radius:3px;padding:3px 5px}
 .sheet.small{border-color:var(--accent);margin-top:14px}
 .sheet.small h2{color:var(--accent)}
+/* tabs (one section shown at a time) */
+.crtabs{display:flex;flex-wrap:wrap;gap:4px;margin:20px 0 8px;border-bottom:1px solid var(--rule-hi)}
+.crtabs button{all:unset;cursor:pointer;padding:9px 12px;font:600 12px/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
+.crtabs button[aria-selected=true]{color:var(--warm);border-bottom-color:var(--warm)}
+.crtabs button:focus-visible{outline:2px solid var(--accent)}
+[data-tab]>.recs:first-child,[data-tab].recs{margin-top:24px}
+.sub2{font:600 13px/1.2 var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--warm);margin:32px 0 10px}
+/* company figures */
+.figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,140px),1fr));gap:8px;margin:16px 0}
+.fig{border:1px solid var(--rule-hi);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.fig span{display:block;font:600 10px/1.2 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.fig b{display:block;font:700 20px/1.2 var(--f-display);margin-top:4px;overflow-wrap:anywhere}
+/* profile cards (the ship, the AI), memorial entries, log entries */
+.card{border:1px solid var(--rule-hi);border-radius:8px;background:var(--panel);padding:16px 18px;margin-top:12px}
+.card h3{margin:0 0 4px;font:700 22px/1.2 var(--f-display);letter-spacing:.03em}
+.card .meta{font:500 11px/1.4 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.card p{margin:8px 0 0;line-height:1.5}
+.card dl{margin:8px 0 0;display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:4px 12px}
+.card dt{font:600 11px/1.6 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.card dd{margin:0}
+.card .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.card.ai{border-color:var(--accent)}
+.card.frag{border-style:dashed}
+.card.hid{opacity:.7}
+.mem{border-left:3px solid var(--warm)}
+.mem .ai-says{font-style:italic;color:var(--dim)}
+.logent .meta b{color:var(--warm)}
+.draft{font:600 10px/1 var(--f-mono);letter-spacing:.1em;color:var(--fg);border:1px dashed var(--fg);border-radius:3px;padding:3px 5px;margin-left:6px}
+/* player records table */
+.pl{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
+.pl th,.pl td{border-bottom:1px solid var(--rule);padding:8px 6px;text-align:left;vertical-align:top}
+.pl th{font:600 10px/1.2 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.pl s{opacity:.6}
+.plwrap{overflow-x:auto}
+/* service history, ledger, opinions */
+.li.h{grid-template-columns:150px 130px minmax(0,1fr) minmax(0,2fr) 34px}
+.li.l{grid-template-columns:150px minmax(0,2fr) 120px 110px 34px}
+.li.o{grid-template-columns:minmax(0,1fr) minmax(0,3fr) 34px}
+.li .bal{font:14px var(--f-mono);text-align:right}
+@media (max-width:640px){.li.h,.li.l,.li.o{grid-template-columns:1fr 1fr}}
 </style>
-<div class="cr-head"><div><div class="eyebrow">Of the Waters</div><h1>Crew</h1></div><span class="sp"></span><button class="btn2 pri" type="button" id="crNew" hidden>New character</button></div>
+<div class="eyebrow">Of the Waters</div><h1>Crew</h1>
+<p class="cr-note">The crew is a company. People come and go; the company, its ship and the ship's AI carry on.</p>
+<nav class="crtabs" aria-label="Crew sections"><button type="button" data-go="company">Company</button><button type="button" data-go="ship">Ship &amp; AI</button><button type="button" data-go="personnel">Personnel</button><button type="button" data-go="memorial">Memorial</button><button type="button" data-go="assets">Assets &amp; ledger</button><button type="button" data-go="npcs">Contacts</button><button type="button" data-go="log">Ship's log</button></nav>
+<section data-tab="company" aria-label="Company"><div id="coBody"></div></section>
+<section data-tab="ship" aria-label="Ship and AI"><h2 class="sub2">The ship</h2><div id="shBody"></div><h2 class="sub2">The ship's AI</h2><div id="aiBody"></div><h2 class="sub2">Recovered memories</h2><div id="frBody"></div></section>
+<section data-tab="personnel" aria-label="Personnel">
+<div class="cr-head" style="margin-top:24px"><h2 class="sec">Personnel</h2><span class="sp"></span><button class="btn2 pri" type="button" id="crNew" hidden>New character</button></div>
 <p class="cr-note" id="crState">Loading the crew…</p>
 <div class="roster" id="crRoster"></div>
 <div id="crSheet"></div>
-<section class="recs" id="assets" aria-labelledby="asH"><div class="cr-head"><h2 id="asH" class="sec">Crew assets</h2><span class="sp"></span><button class="btn2 pri" type="button" id="asNew" hidden>Add asset</button></div>
-<p class="cr-note" id="asNote"></p><div class="reclist" id="asList"></div><div id="asEdit"></div></section>
-<section class="recs" id="npcs" aria-labelledby="npH"><div class="cr-head"><h2 id="npH" class="sec">NPCs</h2><span class="sp"></span><button class="btn2 pri" type="button" id="npNew" hidden>Add NPC</button></div>
+<h2 class="sub2" id="plH" hidden>Player records</h2><div id="plBody"></div>
+</section>
+<section data-tab="memorial" aria-label="Memorial"><h2 class="sec" style="margin-top:24px">Memorial</h2><div id="meBody"></div></section>
+<section class="recs" data-tab="assets" id="assets" aria-labelledby="asH"><div class="cr-head"><h2 id="asH" class="sec">Crew assets</h2><span class="sp"></span><button class="btn2 pri" type="button" id="asNew" hidden>Add asset</button></div>
+<p class="cr-note" id="asNote"></p><div class="reclist" id="asList"></div><div id="asEdit"></div><h2 class="sub2">Ledger</h2><div id="ldBody"></div></section>
+<section class="recs" data-tab="npcs" id="npcs" aria-labelledby="npH"><div class="cr-head"><h2 id="npH" class="sec">Contacts</h2><span class="sp"></span><button class="btn2 pri" type="button" id="npNew" hidden>Add NPC</button></div>
 <p class="cr-note" id="npNote"></p><div class="reclist" id="npList"></div><div id="npEdit"></div></section>
+<section data-tab="log" aria-label="Ship's log"><h2 class="sec" style="margin-top:24px">Ship's log</h2><div id="lgBody"></div></section>
 <script>
 // The site's login script (assets/auth.js) loads at the end of the page, after this one, so everything below waits for
 // DOMContentLoaded (MDN), by which time window.OTWAuth exists. The function keeps these names out of the global scope.
@@ -104,7 +155,9 @@ document.addEventListener('DOMContentLoaded',function(){
   var STANDING=['Ally','Friend','Family','Romantic','Neutral','Wary','Rival','Hostile','Owes them','Owed by them'];
   var STATUS=['Active','Missing','Retired','Dead'];
   // a fresh sheet: starting values follow character creation (PSG pp. 4-6): Stress and Minimum Stress 2, Wounds 0 of 2, High Score 0.
-  function blank(){return {name:'',pronouns:'',class:'Teamster',role:'',status:'Active',cause:'',highScore:'0',
+  // hired = the date they joined the company (today, local time); lost = the date they died, retired or went missing.
+  function today(){var t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}
+  function blank(){return {name:'',pronouns:'',class:'Teamster',role:'',status:'Active',cause:'',highScore:'0',hired:today(),lost:'',
     str:'',spd:'',int:'',cmb:'',san:'',fear:'',body:'',hp:'',hpMax:'',wounds:'0',woundsMax:'2',stress:'2',stressMin:'2',
     armor:'',ap:'',credits:'',trauma:'',skills:{},conditions:[],conditionsOther:'',weapons:[],gear:[],trinket:'',patch:'',relations:[],notes:''};}
   // ---- state
@@ -136,8 +189,12 @@ document.addEventListener('DOMContentLoaded',function(){
       :'Crew roster. <a href="#" id="crLogin">Log in</a> to see full sheets and keep your own up to date.';
     var li=document.getElementById('crLogin');if(li)li.onclick=function(e){e.preventDefault();A.open();};
     nb.hidden=!user;
-    if(!rows.length){ros.innerHTML='<p class="cr-note">No crew yet.'+(user?' Use New character to add yours.':'')+'</p>';return;}
-    ros.innerHTML=rows.map(function(r){var d=r.data||{};return '<button type="button" class="rc'+(d.status==='Dead'?' dead':'')+'" data-id="'+esc(r.id)+'"'+(cur&&cur.id===r.id?' aria-current="true"':'')+'>'+
+    // tell the other scripts on this page (memorial, player records, company figures) the current crew (CustomEvent, MDN).
+    document.dispatchEvent(new CustomEvent('crew-rows',{detail:{rows:rows}}));
+    // the dead and the retired move to the Memorial tab; everyone else (including the missing) stays on the roster.
+    var shown=rows.filter(function(r){var s=(r.data||{}).status;return s!=='Dead'&&s!=='Retired';}),lost=rows.length-shown.length;
+    if(!shown.length){ros.innerHTML='<p class="cr-note">No one is aboard.'+(user?' Use New character to add yours, or hire from Contacts.':'')+(lost?' '+lost+' in the Memorial.':'')+'</p>';return;}
+    ros.innerHTML=shown.map(function(r){var d=r.data||{};return '<button type="button" class="rc'+(d.status==='Dead'?' dead':'')+'" data-id="'+esc(r.id)+'"'+(cur&&cur.id===r.id?' aria-current="true"':'')+'>'+
       '<b>'+esc(d.name||'(unnamed)')+'</b><span class="meta">'+(d.class?'<span class="tag '+esc(d.class)+'">'+esc(d.class)+'</span> ':'')+esc(d.role||'')+'</span>'+
       '<span class="meta">'+esc(d.status||'Active')+(d.pronouns?' · '+esc(d.pronouns):'')+' · High Score '+esc(d.highScore||'0')+'</span></button>';}).join('');
     ros.querySelectorAll('.rc').forEach(function(b){b.onclick=function(){var r=rows.filter(function(x){return x.id===b.dataset.id;})[0];if(!r)return;
@@ -162,8 +219,8 @@ document.addEventListener('DOMContentLoaded',function(){
     // identity
     h+='<h2>Crew member</h2><div class="row">'+f('name','Name','grow')+f('pronouns','Pronouns','w120')+sel('class','Class',CLASSES,'w120')+
       '<label class="grow">Crew role<input data-k="role" list="crRoles" value="'+esc(d.role)+'"></label><datalist id="crRoles">'+ROLES.map(function(r){return '<option value="'+esc(r)+'">';}).join('')+'</datalist>'+
-      sel('status','Status',STATUS,'w120')+f('highScore','High Score','w90')+'</div>';
-    if(d.status==='Dead'||d.status==='Missing'||d.status==='Retired')h+='<div class="row">'+f('cause',d.status==='Dead'?'What killed them':'What happened','grow')+'</div>';
+      sel('status','Status',STATUS,'w120')+f('highScore','High Score','w90')+f('hired','Joined the company','w120','date')+'</div><p class="ref">High Score: sessions this character has survived (PSG p. 18).</p>';
+    if(d.status==='Dead'||d.status==='Missing'||d.status==='Retired')h+='<div class="row">'+f('cause',d.status==='Dead'?'What killed them':'What happened','grow')+f('lost','Date','w120','date')+'</div>';
     if((A.gm()||owner)&&players.length)h+='<div class="row"><label class="w120" style="flex:0 0 220px">Player account<select data-player>'+players.map(function(p){return '<option value="'+esc(p.id)+'"'+(p.id===cur.player?' selected':'')+'>'+esc(A.username(p.username+'@players.mothership.eliasmarvinney.com'))+'</option>';}).join('')+'</select></label></div>';
     // stats and saves (PSG pp. 4, 18)
     h+='<h2>Stats</h2><div class="boxes">'+stat('str','Strength')+stat('spd','Speed')+stat('int','Intellect')+stat('cmb','Combat')+'</div>';
@@ -199,7 +256,8 @@ document.addEventListener('DOMContentLoaded',function(){
   // bind(ed): disables everything when read-only; otherwise wires each input to the sheet and schedules a save.
   function bind(ed){sh.querySelectorAll('input,select,textarea,.add,.x,.pm').forEach(function(el){if(!ed)el.disabled=true;});
     var d=cur.data;
-    sh.querySelectorAll('[data-k]').forEach(function(el){el.oninput=el.onchange=function(){d[el.dataset.k]=el.value;touch(el.tagName==='SELECT'&&(el.dataset.k==='status'));};});
+    // changing Status away from Active fills in the date of loss (today) if it is still empty.
+    sh.querySelectorAll('[data-k]').forEach(function(el){el.oninput=el.onchange=function(){d[el.dataset.k]=el.value;if(el.dataset.k==='status'&&el.value!=='Active'&&!d.lost)d.lost=today();touch(el.tagName==='SELECT'&&(el.dataset.k==='status'));};});
     sh.querySelectorAll('[data-step]').forEach(function(b){b.onclick=function(){var k=b.dataset.step,v=(parseInt(d[k],10)||0)+(+b.dataset.d);if(v<0)v=0;d[k]=String(v);touch(true);};});
     sh.querySelectorAll('[data-skill]').forEach(function(c){c.onchange=function(){d.skills=d.skills||{};if(c.checked)d.skills[c.dataset.skill]=true;else delete d.skills[c.dataset.skill];touch();};});
     sh.querySelectorAll('[data-cond]').forEach(function(c){c.onchange=function(){var l=d.conditions=d.conditions||[],i=l.indexOf(c.dataset.cond);if(c.checked&&i<0)l.push(c.dataset.cond);if(!c.checked&&i>=0)l.splice(i,1);touch();};});
@@ -237,6 +295,9 @@ document.addEventListener('DOMContentLoaded',function(){
   var POLL_MS=15000;setInterval(function(){if(!dirty&&!document.hidden)load();},POLL_MS);
   // reload when someone logs in or out (the 'otw-auth' event from assets/auth.js), and on first load.
   document.addEventListener('otw-auth',function(){var u=A.user();if((u&&u.id)!==(user&&user.id)){cur=null;dirty=false;drawSheet();}load();});
+  // the Memorial asks to open a sheet ('crew-open' event with the character's id).
+  document.addEventListener('crew-open',function(e){var r=rows.filter(function(x){return x.id===e.detail.id;})[0];if(!r||r.roster)return;
+    if(dirty&&!confirm('Leave this sheet with unsaved changes?'))return;cur=JSON.parse(JSON.stringify(r));dirty=false;msg='';drawSheet();draw();setTimeout(function(){sh.scrollIntoView({behavior:'smooth',block:'start'});},50);});
   load();
   // warn before leaving with unsaved changes (beforeunload, MDN).
   window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue='';}});
@@ -248,7 +309,8 @@ document.addEventListener('DOMContentLoaded',function(){
   // A = the shared login (assets/auth.js); sb = its client; user = signed-in account; owner = site manager.
   var A=window.OTWAuth,sb=null,user=null,owner=false,recs=[],players=[];
   // asset types and statuses (campaign choice; ship fields follow the Shipbreaker's Toolkit ship stats, SBT p. 6, by name only).
-  var ATYPES=['Ship','Vehicle','Warrant','Contract','Land holding','Investment','Loan or debt','Equipment cache','Other'];
+  // 'AI core': the ship's AI can be pulled from a wrecked hull and installed in another, so it is an asset in its own right.
+  var ATYPES=['Ship','AI core','Vehicle','Warrant','Contract','Land holding','Investment','Loan or debt','Equipment cache','Other'];
   var ASTATUS=['Active','Pending','Completed','Expired','Lost','Paid off'];
   // NPC standings toward the crew and statuses; contractor-style quick stats follow the PSG contractor rules (pp. 40-41), by name only.
   var STANDING=['Ally','Friend','Family','Romantic','Neutral','Wary','Rival','Hostile','Owes the crew','Owed by the crew'];
@@ -267,14 +329,16 @@ document.addEventListener('DOMContentLoaded',function(){
   function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
       if(!user){recs=[];return;}
       return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);return gmish()?sb.rpc('player_names').then(function(p){players=p.data||[];}):null;})
-        .then(function(){return sb.from('crew_records').select('id,kind,data,gm_only,created_by,updated_at,updated_by').order('created_at');}).then(function(x){if(x.error)throw x.error;recs=x.data||[];});
+        .then(function(){return sb.from('crew_records').select('id,kind,data,gm_only,created_by,updated_at,updated_by').in('kind',['asset','npc']).order('created_at');}).then(function(x){if(x.error)throw x.error;recs=x.data||[];});
     }).then(function(){draw('asset');draw('npc');}).catch(function(e){$('asNote').textContent=$('npNote').textContent='Could not load ('+(e.message||e)+').';});}
   // draw(kind): the cards for one section, and its editor.
   function draw(kind){var el=E[kind],list=recs.filter(function(r){return r.kind===kind;});
+    // tell the company script the current assets (for its figures, the ship and the AI's housing).
+    if(kind==='asset')document.dispatchEvent(new CustomEvent('crew-assets',{detail:{assets:list}}));
     $(el.add).hidden=!user;
     $(el.note).innerHTML=!user?'<a href="#" data-login>Log in</a> to see '+(kind==='asset'?'the crew\'s ship, contracts and holdings.':'the people the crew has met.')
       :kind==='asset'?'Ships, vehicles, warrants, contracts, land, investments and debts the crew holds. Anyone in the crew can update them.'
-      :'People the crew has met. Players can add the ones they meet; the GM can mark some GM only'+(gmish()?' and promote an NPC to crew when a player needs a new character.':'.');
+      :'People the crew has met, and the company\'s pool of possible hires. Players can add the ones they meet; the GM can mark some GM only'+(gmish()?' and hire one onto the crew (Promote to crew) when a player needs a new character.':'.');
     var li=$(el.note).querySelector('[data-login]');if(li)li.onclick=function(e){e.preventDefault();A.open();};
     $(el.list).innerHTML=list.map(function(r){var d=r.data||{},gone=kind==='npc'?(d.status==='Dead'||d.status==='Promoted to crew'):(d.status==='Lost'||d.status==='Expired'||d.status==='Paid off'||d.status==='Completed');
       return '<button type="button" class="rec'+(gone?' gone':'')+'" data-id="'+esc(r.id)+'"'+(ed[kind]&&ed[kind].rec.id===r.id?' aria-current="true"':'')+'><b>'+esc(d.name||'(unnamed)')+(r.gm_only?' <span class="gmo">GM ONLY</span>':'')+'</b>'+
@@ -329,18 +393,308 @@ document.addEventListener('DOMContentLoaded',function(){
     var names=players.map(function(p){return p.username;}).filter(function(u){return !/_gm$/i.test(u);});
     var who=prompt('Promote '+(d.name||'this NPC')+' to crew for which player? Type their username:\n'+names.join(', '));if(!who)return;
     var p=players.filter(function(x){return x.username.toLowerCase()===who.trim().toLowerCase();})[0];if(!p){alert('No player called '+who+'.');return;}
-    var sheet={name:d.name||'',pronouns:d.pronouns||'',class:'Teamster',role:d.occupation||'',status:'Active',cause:'',highScore:'0',str:'',spd:'',int:'',cmb:'',san:'',fear:'',body:'',hp:'',hpMax:'',wounds:'0',woundsMax:'2',stress:'2',stressMin:'2',
+    var t=new Date(),day=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+    var sheet={name:d.name||'',pronouns:d.pronouns||'',class:'Teamster',role:d.occupation||'',status:'Active',cause:'',highScore:'0',hired:day,lost:'',str:'',spd:'',int:'',cmb:'',san:'',fear:'',body:'',hp:'',hpMax:'',wounds:'0',woundsMax:'2',stress:'2',stressMin:'2',
       armor:'',ap:'',credits:'',trauma:'',skills:{},conditions:[],conditionsOther:'',weapons:[],gear:[],trinket:'',patch:'',relations:[],
       notes:['Promoted from NPC.',d.summary,d.motivation?'Motivation: '+d.motivation:'',d.notes,'Roll Stats as normal and re-roll Combat (PSG pp. 40–41); choose a class.'].filter(Boolean).join('\n\n')};
     sb.from('characters').insert({player:p.id,data:sheet}).select('id').then(function(x){if(x.error)throw x.error;d.status='Promoted to crew';d.characterId=x.data[0].id;ed.npc={rec:r,dirty:true,msg:''};return save('npc');})
-      .then(function(){alert((d.name||'The NPC')+' is now on the crew roster for '+p.username+'. Their sheet is ready to fill in.');location.reload();})
+      // the hire goes in the ship's log as a draft (hidden from players) for the GM to write up in the AI's voice.
+      .then(function(){return sb.from('crew_records').insert({kind:'log',gm_only:true,created_by:user.id,data:{date:day,type:'Hire',title:'New hire: '+(d.name||''),episode:'',body:'',characterId:d.characterId}});})
+      .then(function(){alert((d.name||'The NPC')+' is now on the crew roster for '+p.username+'. Their sheet is ready to fill in, and a draft Hire entry is waiting in the Ship\'s log.');location.reload();})
       .catch(function(e){alert('Could not promote: '+(e.message||e));});}
   // New: an empty record in either section.
   $('asNew').onclick=function(){ed.asset={rec:{id:null,kind:'asset',data:{type:'Ship',status:'Active'},gm_only:false},dirty:true,msg:''};form('asset');};
   $('npNew').onclick=function(){ed.npc={rec:{id:null,kind:'npc',data:{standing:'Neutral',status:'Alive'},gm_only:false},dirty:true,msg:''};form('npc');};
   // refresh every 15 s while nothing is being edited; reload on log in / out.
+  // the Ship tab asks to open an asset ('crew-asset-open' event with its id).
+  document.addEventListener('crew-asset-open',function(e){var r=recs.filter(function(x){return x.id===e.detail.id;})[0];if(!r)return;
+    if(ed.asset&&ed.asset.dirty&&!confirm('Leave with unsaved changes?'))return;ed.asset={rec:JSON.parse(JSON.stringify(r)),dirty:false,msg:''};form('asset');draw('asset');});
   setInterval(function(){if(!(ed.asset&&ed.asset.dirty)&&!(ed.npc&&ed.npc.dirty)&&!document.hidden)load();},15000);
   document.addEventListener('otw-auth',function(){ed.asset=ed.npc=null;form('asset');form('npc');load();});
   load();
+});
+</script>
+<script>
+// Crew continuity: the tabs, the company (profile, ledger, the ship's service history), the ship's AI and its recovered
+// memories, the Memorial, player records and the ship's log. Saved in crew_records (kinds company, ai, fragment, log; rules in
+// supabase/setup.sql). Waits for the site login like the scripts above. Line notes: syntax reference, then the line's role.
+document.addEventListener('DOMContentLoaded',function(){
+  // A = the shared login (assets/auth.js); sb = its client; user = signed-in account; owner = site manager.
+  // recs = company/ai/fragment/log records; rows = character sheets (from the Personnel script); assets = crew assets (from the
+  // Assets script); players = usernames of accounts that own a sheet (crew_players).
+  var A=window.OTWAuth,sb=null,user=null,owner=false,recs=[],rows=[],assets=[],players=[];
+  // the record kinds this script edits, the columns it reads, and the autosave delay (same 2 s as the sheets; parameter register).
+  var KINDS=['company','ai','fragment','log'],COLS='id,kind,data,gm_only,created_by,updated_at,updated_by',AUTOSAVE_MS=2000;
+  // word lists (campaign choices): service history entries, AI memory fragment types, ship's log entry types.
+  var HKINDS=['Jump','Port call','Repair','Upgrade','Damage','Refit','Other'];
+  var FTYPES=['Memory','Secret','Directive','Glitch','Other'];
+  var LTYPES=['Recap','Hire','Obituary','Message','Ship status','Note'];
+  // ed = the open editor for each kind: {rec (a copy), dirty, msg, ok, clash}; the company record stays open while it exists.
+  var ed={company:null,ai:null,fragment:null,log:null},saveT={};
+  function $(id){return document.getElementById(id);}
+  // esc(): safe text for HTML; copy(): a deep copy (JSON round trip, MDN).
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function copy(o){return JSON.parse(JSON.stringify(o));}
+  // today(): local date as YYYY-MM-DD (the value format of <input type=date>, MDN).
+  function today(){var t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}
+  // num(): a typed amount as a number ("1,200cr" -> 1200; parseFloat, MDN); fmt(): with thousands separators (toLocaleString).
+  function num(v){var n=parseFloat(String(v==null?'':v).replace(/[^0-9.\-]/g,''));return isNaN(n)?0:n;}
+  function fmt(n){return Number(n).toLocaleString();}
+  // paras(): text as HTML paragraphs (blank line = new paragraph, line break kept).
+  function paras(t){return String(t||'').trim().split(/\n\s*\n/).filter(Boolean).map(function(p){return '<p>'+esc(p).replace(/\n/g,'<br>')+'</p>';}).join('');}
+  // gmish(): the GM on duty or the owner; can(kind): who may change each kind (the database rules say the same).
+  function gmish(){return !!(A.gm()||owner);}
+  function can(kind){return kind==='company'?!!user:gmish();}
+  // gone(r)/aboard(r): the Memorial holds the dead and the retired; everyone else is aboard (the missing included).
+  function gone(r){var s=(r.data||{}).status;return s==='Dead'||s==='Retired';}
+  function first(kind){return recs.filter(function(r){return r.kind===kind;})[0]||null;}
+  function uname(id){var p=players.filter(function(x){return x.id===id;})[0];return p?A.username(p.username+'@players.mothership.eliasmarvinney.com'):'';}
+  // flagship(): the ship named in the company profile, else the first ship asset not marked Lost.
+  function flagship(){var id=ed.company&&ed.company.rec.data.flagship;
+    return assets.filter(function(a){return a.id===id;})[0]||assets.filter(function(a){var d=a.data||{};return d.type==='Ship'&&d.status!=='Lost';})[0]||null;}
+  // balance(d): opening balance plus every ledger amount.
+  function balance(d){return (d.ledger||[]).reduce(function(s,e){return s+num(e.amount);},num(d.opening));}
+
+  // ---- tabs: one section at a time, chosen by the address (#company, #ship...) so a tab can be linked (hashchange, MDN).
+  var TABS=['company','ship','personnel','memorial','assets','npcs','log'];
+  function tab(t){if(TABS.indexOf(t)<0)t=A.user()?'company':'personnel';
+    document.querySelectorAll('[data-tab]').forEach(function(s){s.hidden=s.dataset.tab!==t;});
+    document.querySelectorAll('.crtabs button').forEach(function(b){b.setAttribute('aria-selected',b.dataset.go===t?'true':'false');});}
+  function go(t){try{history.replaceState(null,'','#'+t);}catch(e){}tab(t);window.scrollTo(0,0);}
+  document.querySelectorAll('.crtabs button').forEach(function(b){b.onclick=function(){go(b.dataset.go);};});
+  window.addEventListener('hashchange',function(){tab(location.hash.slice(1));});
+  tab(location.hash.slice(1));
+
+  // ---- loading
+  // load(): the company, AI, fragment and log records the rules allow (GM-only ones only for the GM on duty and the owner),
+  // and the usernames for player records. Visitors get nothing (the roster and memorial come from the Personnel script).
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user){recs=[];players=[];KINDS.forEach(function(k){ed[k]=null;});return;}
+      return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);
+        return Promise.all([sb.from('crew_records').select(COLS).in('kind',KINDS).order('created_at'),sb.rpc('crew_players')]);})
+        .then(function(x){if(x[0].error)throw x[0].error;recs=x[0].data||[];players=x[1].data||[];
+          // open editors follow the saved copy unless they hold unsaved changes; a record deleted elsewhere closes.
+          KINDS.forEach(function(k){var o=ed[k];if(o&&o.rec.id&&!o.dirty){var n=recs.filter(function(z){return z.id===o.rec.id;})[0];if(n)o.rec=copy(n);else ed[k]=null;}});
+          // the company record is always open (there is one per site).
+          var co=first('company');if(co&&!ed.company)ed.company={rec:copy(co),dirty:false,msg:''};});
+    }).then(function(){drawAll(false);}).catch(function(e){$('coBody').textContent='Could not load the company records ('+(e.message||e)+').';});}
+
+  // ---- drawing helpers
+  // put(box, html, force): replaces a box's content, but not while someone is typing in it (unless forced by their own click),
+  // so the 15-second refresh never steals the cursor. Returns whether it drew.
+  function put(box,h,force){var a=document.activeElement;if(!force&&box.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return false;box.innerHTML=h;
+    var l=box.querySelector('[data-login]');if(l)l.onclick=function(e){e.preventDefault();A.open();};return true;}
+  var LOGIN='<p class="cr-note"><a href="#" data-login>Log in</a> to see ';
+  // form fields bound to o.rec.data[k] (data-k): text/date input, select, textarea.
+  function inp(o,k,label,cls,type,ph){return '<label class="'+(cls||'grow')+'">'+label+'<input data-k="'+k+'" type="'+(type||'text')+'" value="'+esc(o.rec.data[k])+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+'></label>';}
+  function opt(o,k,label,opts,cls){var v=o.rec.data[k]||opts[0];if(opts.indexOf(v)<0)opts=opts.concat([v]);return '<label class="'+(cls||'w120')+'">'+label+'<select data-k="'+k+'">'+opts.map(function(x){return '<option'+(x===v?' selected':'')+'>'+esc(x)+'</option>';}).join('')+'</select></label>';}
+  function txt(o,k,label,ph){return '<label class="grow">'+label+'<textarea data-k="'+k+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+'>'+esc(o.rec.data[k])+'</textarea></label>';}
+  // pick(): a select whose options are records (value = id, text = name), with a "none" choice.
+  function pick(o,k,label,list,none){var v=o.rec.data[k]||'';return '<label class="grow">'+label+'<select data-k="'+k+'"><option value="">'+esc(none)+'</option>'+list.map(function(a){return '<option value="'+esc(a.id)+'"'+(a.id===v?' selected':'')+'>'+esc((a.data||{}).name||'(unnamed)')+'</option>';}).join('')+'</select></label>';}
+  // bar(kind, extra): the save line under an editor (data-bar lets save() update its text without redrawing).
+  function bar(kind,extra){var o=ed[kind];return '<div class="bar"><span data-bar="'+kind+'">'+(o.dirty?'Unsaved changes':'Saved')+(o.rec.updated_by?' · last saved by '+esc(o.rec.updated_by.replace(/_gm$/i,'_GM')):'')+'</span>'+
+    (o.msg?'<span class="'+(o.ok?'ok':'err')+'">'+esc(o.msg)+'</span>':'')+'<span class="sp"></span>'+(o.clash?'<button class="btn2" type="button" data-reload>Reload</button>':'')+(extra||'')+(can(kind)?'<button class="btn2 pri" type="button" data-save>Save</button>':'')+'</div>';}
+  // fig(): one company figure.
+  function fig(l,v){return '<div class="fig"><span>'+esc(l)+'</span><b>'+esc(v)+'</b></div>';}
+  // listRows(kind, list, cls, cols, addLabel, blankItem): an editable list stored in o.rec.data[list]; cols = [field, placeholder, type or options, extraHtml(i)].
+  function listRows(kind,list,cls,cols,addLabel){var items=ed[kind].rec.data[list]||[];
+    return '<div class="list">'+items.map(function(it,i){return '<div class="li '+cls+'">'+cols.map(function(c){
+        if(c.html)return c.html(it,i);
+        if(c.opts)return '<select data-li="'+list+'" data-i="'+i+'" data-f="'+c.f+'" aria-label="'+esc(c.ph)+'">'+c.opts.map(function(x){return '<option'+(x===it[c.f]?' selected':'')+'>'+esc(x)+'</option>';}).join('')+'</select>';
+        return '<input data-li="'+list+'" data-i="'+i+'" data-f="'+c.f+'" type="'+(c.type||'text')+'" placeholder="'+esc(c.ph)+'" aria-label="'+esc(c.ph)+'" value="'+esc(it[c.f])+'"'+(c.dl?' list="'+c.dl+'"':'')+'>';}).join('')+
+      '<button class="pm x" type="button" data-del="'+list+'" data-i="'+i+'" aria-label="Remove">×</button></div>';}).join('')+'<button class="add" type="button" data-add="'+list+'">'+addLabel+'</button></div>';}
+  // bind(box, kind, blankItems): wires an editor's inputs to ed[kind]; typing marks it unsaved (autosave), selects and
+  // amounts redraw on change (so totals update), add/remove buttons redraw at once. Read-only when can(kind) is false.
+  function bind(box,kind,blankItems){var o=ed[kind],d=o.rec.data,ok=can(kind);
+    box.querySelectorAll('input,select,textarea,.add,.x').forEach(function(el){if(!ok)el.disabled=true;});
+    box.querySelectorAll('[data-k]').forEach(function(el){el.oninput=function(){d[el.dataset.k]=el.value;touch(kind,false);};el.onchange=function(){d[el.dataset.k]=el.value;touch(kind,el.tagName==='SELECT');};});
+    box.querySelectorAll('[data-li]').forEach(function(el){el.oninput=function(){d[el.dataset.li][+el.dataset.i][el.dataset.f]=el.value;touch(kind,false);};
+      el.onchange=function(){d[el.dataset.li][+el.dataset.i][el.dataset.f]=el.value;touch(kind,el.tagName==='SELECT'||el.dataset.f==='amount');};});
+    box.querySelectorAll('[data-add]').forEach(function(b){b.onclick=function(){var k=b.dataset.add,l=d[k]=d[k]||[],it=blankItems[k]();if(k==='history')l.unshift(it);else l.push(it);touch(kind,true);};});
+    box.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){d[b.dataset.del].splice(+b.dataset.i,1);touch(kind,true);};});
+    box.querySelectorAll('[data-save]').forEach(function(b){b.onclick=function(){save(kind);};});
+    box.querySelectorAll('[data-reload]').forEach(function(b){b.onclick=function(){ed[kind]=kind==='company'?null:ed[kind]&&ed[kind].rec.id?{rec:copy(recs.filter(function(z){return z.id===ed[kind].rec.id;})[0]||ed[kind].rec),dirty:false,msg:''}:null;load();};});}
+  // the empty list items each editor adds.
+  var BLANK={history:function(){var s=flagship();return {date:today(),kind:'Jump',place:'',entry:'',ship:s?(s.data||{}).name||'':''};},
+    ledger:function(){return {date:today(),item:'',amount:''};},opinions:function(){return {who:'',opinion:''};}};
+
+  // ---- saving
+  // touch(kind, redraw): unsaved; autosave AUTOSAVE_MS after the last change (debounce with setTimeout, MDN).
+  function touch(kind,redraw){var o=ed[kind];o.dirty=true;if(!o.clash){o.msg='';clearTimeout(saveT[kind]);saveT[kind]=setTimeout(function(){save(kind);},AUTOSAVE_MS);}
+    if(redraw)drawAll(true);else document.querySelectorAll('[data-bar="'+kind+'"]').forEach(function(s){s.textContent='Unsaved changes';});}
+  // save(kind): inserts a new record, or updates one only if nobody saved in between (updated_at unchanged; supabase-js update/eq/select).
+  function save(kind){var o=ed[kind];clearTimeout(saveT[kind]);if(!o||!can(kind))return Promise.resolve();var r=o.rec;
+    var q=r.id?sb.from('crew_records').update({data:r.data,gm_only:!!r.gm_only}).eq('id',r.id).eq('updated_at',r.updated_at).select(COLS)
+      :sb.from('crew_records').insert({kind:kind,data:r.data,gm_only:!!r.gm_only,created_by:user.id}).select(COLS);
+    return q.then(function(x){if(x.error)throw x.error;
+        // no row back: someone else saved first (or rights changed). Offer Reload rather than overwrite.
+        if(!x.data||!x.data.length){o.clash=true;o.ok=false;o.msg='Someone else saved this a moment ago. Press Reload to see their version (your changes on screen will be replaced; copy anything you need first).';drawAll(true);return;}
+        var n=x.data[0];r.id=n.id;r.created_by=n.created_by;r.updated_at=n.updated_at;r.updated_by=n.updated_by;o.dirty=false;
+        var i=recs.findIndex(function(z){return z.id===n.id;});if(i>=0)recs[i]=copy(r);else recs.push(copy(r));
+        document.querySelectorAll('[data-bar="'+kind+'"]').forEach(function(s){s.textContent='Saved';});drawAll(false);})
+      .catch(function(e){o.msg='Could not save: '+(e.message||e);o.ok=false;drawAll(true);});}
+  // remove(kind): deletes the open record after confirmation (its creator, the GM on duty or the owner).
+  function remove(kind,what){var r=ed[kind].rec;if(!confirm('Delete '+what+'? This cannot be undone.'))return;
+    sb.from('crew_records').delete().eq('id',r.id).then(function(x){if(x.error)throw x.error;recs=recs.filter(function(z){return z.id!==r.id;});ed[kind]=null;drawAll(true);})
+      .catch(function(e){ed[kind].msg='Could not delete: '+(e.message||e);ed[kind].ok=false;drawAll(true);});}
+  // open(kind, rec): opens a record in its editor (asks first if another one there has unsaved changes).
+  function open(kind,rec){if(ed[kind]&&ed[kind].dirty&&!confirm('Leave the open entry with unsaved changes?'))return false;ed[kind]={rec:rec,dirty:!rec.id,msg:''};return true;}
+
+  // ---- Company tab
+  function drawCompany(force){var box=$('coBody');
+    if(!user){put(box,LOGIN+'the company: its charter, its ship, its money and its history.</p>',force);return;}
+    var o=ed.company,s=flagship();
+    // figures worked out from the other records: crew aboard and lost, the ship, open and finished contracts, debts, balance.
+    var openC=assets.filter(function(a){var d=a.data||{};return (d.type==='Contract'||d.type==='Warrant')&&(d.status==='Active'||d.status==='Pending');}).length,
+      done=assets.filter(function(a){var d=a.data||{};return d.type==='Contract'&&d.status==='Completed';}).length,
+      debt=assets.filter(function(a){var d=a.data||{};return d.type==='Loan or debt'&&d.status!=='Paid off';}).reduce(function(t,a){return t+num((a.data||{}).value);},0);
+    var h='<div class="figs">'+fig('Crew aboard',rows.filter(function(r){return !gone(r);}).length)+fig('In the Memorial',rows.filter(gone).length)+fig('Ship',s?(s.data||{}).name||'(unnamed)':'None')+
+      fig('Open contracts',openC)+fig('Contracts done',done)+fig('Debts',fmt(debt)+'cr')+(o?fig('Balance',fmt(balance(o.rec.data))+'cr')+fig('Bankruptcy Save',o.rec.data.bankruptcy||'–'):'')+'</div>';
+    if(!o){put(box,h+'<p class="cr-note">The company hasn\'t been set up yet. Anyone in the crew can do it.</p><button class="btn2 pri" type="button" data-setup>Set up the company</button>',force);
+      var b=box.querySelector('[data-setup]');if(b)b.onclick=function(){ed.company={rec:{id:null,kind:'company',data:{founded:today(),ledger:[],history:[]},gm_only:false},dirty:true,msg:''};drawAll(true);};return;}
+    h+='<section class="sheet" aria-label="Company profile"><h2>The company</h2><div class="row">'+inp(o,'name','Company name','grow')+inp(o,'registry','Registry / charter no.','grow')+inp(o,'founded','Founded','w120','date')+'</div>'+
+      '<div class="row">'+inp(o,'homePort','Home port','grow')+inp(o,'partners','Partners and shareholders','grow')+'</div>'+
+      '<div class="row">'+pick(o,'flagship','Flagship',assets.filter(function(a){return (a.data||{}).type==='Ship';}),'(first ship in Crew assets)')+inp(o,'bankruptcy','Bankruptcy Save','w120')+inp(o,'reputation','Reputation','grow','text','Who knows the name, and what they say')+'</div>'+
+      '<p class="ref">Bankruptcy Save: an owner-operator company\'s yearly (or quarterly) money roll, starting at 2d10+10 (Shipbreaker\'s Toolkit p. 41).</p>'+
+      txt(o,'charter','Charter','What the company does, how profits are split, what happens to a dead member\'s share')+txt(o,'notes','Company notes','Obligations, rivals, plans, standing orders')+
+      '<p class="ref">Debts and contracts are kept in Assets &amp; ledger; the ship\'s service history under Ship &amp; AI.</p>'+bar('company')+'</section>';
+    if(put(box,h,force))bind(box,'company',BLANK);}
+
+  // ---- Ship & AI tab: the flagship, its service history, the AI profile, recovered memories
+  function drawShip(force){var box=$('shBody');
+    if(!user){put(box,LOGIN+'the ship, its history and its AI.</p>',force);return;}
+    var s=flagship(),h='';
+    if(s){var d=s.data||{};h+='<div class="card"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="meta">'+esc(['Class '+(d.shipClass||'?'),d.status,d.location].filter(Boolean).join(' · '))+'</div>'+
+      '<div class="figs">'+[['Thrusters','thrusters'],['Battle','battle'],['Systems','systems'],['Hull','hull'],['MDMG','mdmg'],['Fuel','fuel'],['Warp cores','warpCores'],['Crew cap.','crewCap']].map(function(x){return fig(x[0],d[x[1]]||'–');}).join('')+'</div>'+
+      (d.notes?paras(d.notes):'')+'<div class="acts"><button class="btn2" type="button" data-asset="'+esc(s.id)+'">Edit in Crew assets</button></div></div>';}
+    else h+='<p class="cr-note">No ship yet. Add one in <a href="#assets" data-goto="assets">Assets &amp; ledger</a> (type Ship). If the ship is lost, the next one takes over here and the history carries on.</p>';
+    // service history (stored on the company record, so it survives the ship).
+    h+='<h2 class="sub2">Service history</h2>';
+    if(!ed.company)h+='<p class="cr-note">Set up the company first (Company tab); the history is kept with it.</p>';
+    else{var hist=ed.company.rec.data.history||[],ports=[];hist.forEach(function(e){if(e.place&&(e.kind==='Jump'||e.kind==='Port call')&&ports.indexOf(e.place)<0)ports.push(e.place);});
+      h+='<p class="cr-note">Jumps, port calls, repairs, upgrades and damage, newest first. Anyone in the crew can add to it.'+(ports.length?' Places visited: '+esc(ports.join(', '))+'.':'')+'</p>'+
+        '<section class="sheet small" aria-label="Service history">'+listRows('company','history','h',[{f:'date',ph:'Date',type:'date'},{f:'kind',ph:'Kind',opts:HKINDS},{f:'place',ph:'Where'},{f:'entry',ph:'What happened'}],'+ Add entry')+bar('company')+'</section>';}
+    if(put(box,h,force)){if(ed.company&&box.querySelector('[data-li],[data-add]'))bind(box,'company',BLANK);
+      var b=box.querySelector('[data-asset]');if(b)b.onclick=function(){go('assets');document.dispatchEvent(new CustomEvent('crew-asset-open',{detail:{id:b.dataset.asset}}));setTimeout(function(){var e=$('asEdit');if(e)e.scrollIntoView({behavior:'smooth'});},50);};
+      var g=box.querySelector('[data-goto]');if(g)g.onclick=function(e){e.preventDefault();go('assets');};}}
+  // the AI: a read-only profile for players; the GM on duty and the owner can edit it.
+  function drawAI(force){var box=$('aiBody');
+    if(!user){put(box,LOGIN+'the ship\'s AI.</p>',force);return;}
+    var ai=first('ai'),o=ed.ai,h='';
+    var homes=assets.filter(function(a){var t=(a.data||{}).type;return t==='Ship'||t==='AI core';});
+    if(o&&gmish()){
+      // every crew member past and present, and every contact, for the "who" of an opinion.
+      var names=rows.map(function(r){return (r.data||{}).name;}).filter(Boolean);
+      h+='<section class="sheet small" aria-label="Edit the ship\'s AI"><h2>The ship\'s AI</h2><div class="row">'+inp(o,'name','Name','grow')+inp(o,'model','Construct type','grow','text','e.g. low-level neural-map construct')+pick(o,'housedIn','Housed in',homes,'(not set)')+'</div>'+
+        inp(o,'source','Mapped from (what the crew knows)','grow','text','The person whose neural map it was built from, as far as the crew knows')+
+        txt(o,'persona','Personality')+txt(o,'manner','How it speaks','Voice, turns of phrase, what it calls the crew')+txt(o,'directives','Standing directives','What it will and won\'t do')+txt(o,'quirks','Quirks and gaps')+
+        '<h2>What it thinks of the crew</h2><p class="ref">Opinions of crew past and present, and of contacts. They show on Memorial entries too, so a new hire inherits what the AI thought of the person they replaced.</p>'+
+        listRows('ai','opinions','o',[{f:'who',ph:'Who',dl:'aiNames'},{f:'opinion',ph:'What the AI thinks of them'}],'+ Add opinion')+
+        '<datalist id="aiNames">'+names.map(function(n){return '<option value="'+esc(n)+'">';}).join('')+'</datalist>'+
+        '<p class="ref">Everything here is visible to the crew. Keep the AI\'s hidden past in recovered memories (below), which stay hidden until you reveal them.</p>'+
+        bar('ai',(o.rec.id?'<button class="btn2" type="button" data-rm>Delete</button>':'')+'<button class="btn2" type="button" data-close>Close</button>')+'</section>';
+      if(put(box,h,force)){bind(box,'ai',BLANK);box.querySelector('[data-close]').onclick=function(){if(o.dirty&&!confirm('Close with unsaved changes?'))return;ed.ai=null;drawAll(true);};
+        var rm=box.querySelector('[data-rm]');if(rm)rm.onclick=function(){remove('ai','the ship\'s AI profile');};}
+      return;}
+    if(ai){var d=ai.data||{},home=assets.filter(function(a){return a.id===d.housedIn;})[0];
+      h+='<div class="card ai"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="meta">'+esc([d.model,home?'housed in '+((home.data||{}).name||'(unnamed)'):''].filter(Boolean).join(' · '))+'</div>'+
+        '<dl>'+(d.source?'<dt>Mapped from</dt><dd>'+esc(d.source)+'</dd>':'')+(d.manner?'<dt>Speaks</dt><dd>'+esc(d.manner)+'</dd>':'')+'</dl>'+
+        (d.persona?paras(d.persona):'')+(d.directives?'<h2 class="sub2">Standing directives</h2>'+paras(d.directives):'')+(d.quirks?'<h2 class="sub2">Quirks</h2>'+paras(d.quirks):'')+
+        ((d.opinions||[]).length?'<h2 class="sub2">What it thinks of the crew</h2><dl>'+d.opinions.filter(function(x){return x.who;}).map(function(x){return '<dt>'+esc(x.who)+'</dt><dd>'+esc(x.opinion)+'</dd>';}).join('')+'</dl>':'')+
+        (gmish()?'<div class="acts"><button class="btn2" type="button" data-edit>Edit the AI</button></div>':'')+'</div>';}
+    else h+=gmish()?'<p class="cr-note">The ship\'s AI hasn\'t been set up yet. It is your voice across characters and episodes.</p><button class="btn2 pri" type="button" data-new>Create the ship\'s AI</button>':'<p class="cr-note">The ship\'s AI hasn\'t been set up yet.</p>';
+    if(put(box,h,force)){var e=box.querySelector('[data-edit]');if(e)e.onclick=function(){if(open('ai',copy(ai)))drawAll(true);};
+      var n=box.querySelector('[data-new]');if(n)n.onclick=function(){var s=flagship();if(open('ai',{id:null,kind:'ai',data:{housedIn:s?s.id:'',opinions:[]},gm_only:false}))drawAll(true);};}}
+  // recovered memories: players see the revealed ones; the GM on duty and the owner see all, write them, and reveal them.
+  function drawFragments(force){var box=$('frBody');
+    if(!user){put(box,'',force);return;}
+    var list=recs.filter(function(r){return r.kind==='fragment';}),o=ed.fragment,h='';
+    h+='<p class="cr-note">'+(gmish()?'Pieces of the AI\'s buried past. They stay hidden from players until you reveal them, one at a time, as the campaign goes on.':'Pieces of the AI\'s past that have surfaced so far.')+'</p>';
+    if(gmish())h+='<button class="btn2 pri" type="button" data-new>Add a memory</button>';
+    if(o&&gmish())h+='<section class="sheet small" aria-label="Edit memory"><h2>Memory fragment</h2><div class="row">'+inp(o,'title','Title','grow')+opt(o,'type','Type',FTYPES.slice())+'</div>'+
+      inp(o,'when','Reveal when (your reminder; cleared when revealed)','grow')+txt(o,'text','The memory, as the crew will read it')+
+      '<label class="chk"><input type="checkbox" data-hide'+(o.rec.gm_only?' checked':'')+'> Hidden from players</label>'+
+      bar('fragment',(o.rec.id?'<button class="btn2" type="button" data-rm>Delete</button>':'')+'<button class="btn2" type="button" data-close>Close</button>')+'</section>';
+    h+=list.map(function(r){var d=r.data||{};return '<article class="card frag'+(r.gm_only?' hid':'')+'"><h3>'+esc(d.title||'(untitled)')+(r.gm_only?' <span class="gmo">HIDDEN</span>':'')+'</h3>'+
+      '<div class="meta">'+esc([d.type,d.revealed?'surfaced '+d.revealed:'',r.gm_only&&d.when?'reveal when: '+d.when:''].filter(Boolean).join(' · '))+'</div>'+paras(d.text)+
+      (gmish()?'<div class="acts"><button class="btn2" type="button" data-ed="'+esc(r.id)+'">Edit</button><button class="btn2" type="button" data-rev="'+esc(r.id)+'">'+(r.gm_only?'Reveal to players':'Hide again')+'</button></div>':'')+'</article>';}).join('')||
+      (gmish()?'':'<p class="cr-note">None yet.</p>');
+    if(!put(box,h,force))return;
+    if(o&&gmish()){bind(box,'fragment',BLANK);var hd=box.querySelector('[data-hide]');hd.onchange=function(){o.rec.gm_only=hd.checked;if(!hd.checked){o.rec.data.revealed=o.rec.data.revealed||today();delete o.rec.data.when;}touch('fragment',true);};
+      box.querySelector('[data-close]').onclick=function(){if(o.dirty&&!confirm('Close with unsaved changes?'))return;ed.fragment=null;drawAll(true);};
+      var rm=box.querySelector('[data-rm]');if(rm)rm.onclick=function(){remove('fragment','this memory');};}
+    var n=box.querySelector('[data-new]');if(n)n.onclick=function(){if(open('fragment',{id:null,kind:'fragment',data:{type:'Memory'},gm_only:true}))drawAll(true);};
+    box.querySelectorAll('[data-ed]').forEach(function(b){b.onclick=function(){var r=recs.filter(function(z){return z.id===b.dataset.ed;})[0];if(r&&open('fragment',copy(r)))drawAll(true);};});
+    // Reveal / Hide again: flips the GM-only flag and saves; revealing stamps the date and drops the reminder.
+    box.querySelectorAll('[data-rev]').forEach(function(b){b.onclick=function(){var r=recs.filter(function(z){return z.id===b.dataset.rev;})[0];if(!r||!open('fragment',copy(r)))return;
+      var x=ed.fragment.rec;x.gm_only=!x.gm_only;if(!x.gm_only){x.data.revealed=today();delete x.data.when;}ed.fragment.dirty=true;save('fragment').then(function(){ed.fragment=null;drawAll(true);});};});}
+
+  // ---- Memorial tab: everyone who died or retired (visitors see the roster's fields; logged-in accounts see the full record).
+  function drawMemorial(force){var box=$('meBody'),ai=first('ai'),ops=ai?((ai.data||{}).opinions||[]):[],aiName=ai?(ai.data||{}).name||'The AI':'';
+    var lost=rows.filter(gone).sort(function(a,b){return String((b.data||{}).lost||'').localeCompare(String((a.data||{}).lost||''));});
+    var h='<p class="cr-note">Crew lost in the company\'s service: their name, how long they served, their High Score and what took them, as the Warden\'s Operations Manual suggests keeping a roster of the dead.</p>';
+    h+=lost.map(function(r){var d=r.data||{},op=ops.filter(function(x){return x.who&&d.name&&x.who.trim().toLowerCase()===d.name.trim().toLowerCase();})[0],pl=r.player?uname(r.player):'';
+      return '<article class="card mem"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="meta">'+(d.class?'<span class="tag '+esc(d.class)+'">'+esc(d.class)+'</span> ':'')+esc([d.role,d.status==='Retired'?'Retired':'',pl?'played by '+pl:''].filter(Boolean).join(' · '))+'</div>'+
+        '<dl>'+((d.hired||d.lost)?'<dt>Served</dt><dd>'+esc((d.hired||'?')+' – '+(d.lost||'?'))+'</dd>':'')+'<dt>High Score</dt><dd>'+esc(d.highScore||'0')+'</dd>'+(d.cause?'<dt>'+(d.status==='Dead'?'Killed by':'What happened')+'</dt><dd>'+esc(d.cause)+'</dd>':'')+'</dl>'+
+        (op&&op.opinion?'<p class="ai-says">'+esc(aiName)+': “'+esc(op.opinion)+'”</p>':'')+
+        (user&&!r.roster?'<div class="acts"><button class="btn2" type="button" data-sheet="'+esc(r.id)+'">Open sheet</button>'+(gmish()?'<button class="btn2" type="button" data-obit="'+esc(r.id)+'">Write obituary</button>':'')+'</div>':'')+'</article>';}).join('')||'<p class="cr-note">No one has been lost yet.</p>';
+    if(!put(box,h,force))return;
+    box.querySelectorAll('[data-sheet]').forEach(function(b){b.onclick=function(){go('personnel');document.dispatchEvent(new CustomEvent('crew-open',{detail:{id:b.dataset.sheet}}));};});
+    // Write obituary: a draft log entry (hidden from players until published) for the GM to write in the AI's voice.
+    box.querySelectorAll('[data-obit]').forEach(function(b){b.onclick=function(){var r=rows.filter(function(x){return x.id===b.dataset.obit;})[0],d=(r&&r.data)||{};
+      if(open('log',{id:null,kind:'log',data:{date:d.lost||today(),type:'Obituary',title:'In memory of '+(d.name||''),episode:'',body:'',characterId:r?r.id:''},gm_only:true})){go('log');drawAll(true);}};});}
+
+  // ---- Personnel tab: player records (each player's characters, total sessions survived and best High Score).
+  function drawPlayers(force){var box=$('plBody');$('plH').hidden=!user;
+    if(!user){put(box,'',force);return;}
+    var by={};rows.forEach(function(r){if(!r.player)return;(by[r.player]=by[r.player]||[]).push(r);});
+    var ids=Object.keys(by).sort(function(a,b){return uname(a).localeCompare(uname(b));});
+    var h='<p class="cr-note">Each player\'s history with the company, across every character they have played. High Score counts sessions a character survived (PSG p. 18).</p>';
+    h+=ids.length?'<div class="plwrap"><table class="pl"><thead><tr><th>Player</th><th>Characters</th><th>Sessions survived</th><th>Best High Score</th><th>Lost</th></tr></thead><tbody>'+ids.map(function(id){var l=by[id];
+        return '<tr><td>'+esc(uname(id)||'(unknown)')+'</td><td>'+l.map(function(r){var d=r.data||{};return gone(r)?'<s>'+esc(d.name||'(unnamed)')+'</s>':esc(d.name||'(unnamed)');}).join(', ')+'</td>'+
+          '<td>'+l.reduce(function(t,r){return t+num((r.data||{}).highScore);},0)+'</td><td>'+Math.max.apply(null,l.map(function(r){return num((r.data||{}).highScore);}))+'</td><td>'+l.filter(gone).length+'</td></tr>';}).join('')+'</tbody></table></div>'
+      :'<p class="cr-note">No records yet.</p>';
+    put(box,h,force);}
+
+  // ---- Assets & ledger tab: the company's money (stored on the company record), with a running balance.
+  function drawLedger(force){var box=$('ldBody');
+    if(!user){put(box,'',force);return;}
+    if(!ed.company){put(box,'<p class="cr-note">Set up the company first (Company tab); the ledger is kept with it.</p>',force);return;}
+    var d=ed.company.rec.data,run=num(d.opening);
+    var h='<p class="cr-note">Income as positive amounts, costs as negative (e.g. -1200). Anyone in the crew can add entries.</p><section class="sheet small" aria-label="Ledger"><div class="row">'+inp(ed.company,'opening','Opening balance (cr)','w120')+fig('Balance',fmt(balance(d))+'cr')+'</div>'+
+      listRows('company','ledger','l',[{f:'date',ph:'Date',type:'date'},{f:'item',ph:'Item (pay, repairs, fuel, contract fee…)'},{f:'amount',ph:'Amount (cr)'},{html:function(it){run+=num(it.amount);return '<span class="bal">'+fmt(run)+'</span>';}}],'+ Add entry')+bar('company')+'</section>';
+    if(put(box,h,force))bind(box,'company',BLANK);}
+
+  // ---- Ship's log tab: entries in the AI's voice, newest first; drafts are visible only to the GM on duty and the owner.
+  function drawLog(force){var box=$('lgBody');
+    if(!user){put(box,LOGIN+'the ship\'s log.</p>',force);return;}
+    var ai=first('ai'),who=ai?(ai.data||{}).name||'the ship\'s AI':'the ship\'s AI',o=ed.log,h='';
+    var list=recs.filter(function(r){return r.kind==='log';}).sort(function(a,b){return String((b.data||{}).date||'').localeCompare(String((a.data||{}).date||''));});
+    h+='<p class="cr-note">Kept by '+esc(who)+'. '+(gmish()?'Write in its voice: session recaps, new hires, obituaries, messages to the crew. New entries start as drafts, hidden from players until you untick Draft.':'Recaps, hires, obituaries and messages from the ship.')+'</p>';
+    if(gmish())h+='<button class="btn2 pri" type="button" data-new>New entry</button>';
+    if(o&&gmish())h+='<section class="sheet small" aria-label="Edit log entry"><h2>Log entry</h2><div class="row">'+inp(o,'date','Date','w120','date')+opt(o,'type','Type',LTYPES.slice())+inp(o,'title','Title','grow')+inp(o,'episode','Episode','w120')+'</div>'+
+      txt(o,'body','Entry (in the AI\'s voice)')+'<label class="chk"><input type="checkbox" data-draft'+(o.rec.gm_only?' checked':'')+'> Draft (only GMs see it)</label>'+
+      bar('log',(o.rec.id?'<button class="btn2" type="button" data-rm>Delete</button>':'')+'<button class="btn2" type="button" data-close>Close</button>')+'</section>';
+    h+=list.map(function(r){var d=r.data||{};return '<article class="card logent"><div class="meta"><b>'+esc(d.date||'')+'</b> · '+esc([d.type,d.episode?'Episode '+d.episode:''].filter(Boolean).join(' · '))+(r.gm_only?'<span class="draft">DRAFT</span>':'')+'</div>'+
+      '<h3>'+esc(d.title||'(untitled)')+'</h3>'+paras(d.body)+(gmish()?'<div class="acts"><button class="btn2" type="button" data-ed="'+esc(r.id)+'">Edit</button></div>':'')+'</article>';}).join('')||'<p class="cr-note">No entries yet.</p>';
+    if(!put(box,h,force))return;
+    if(o&&gmish()){bind(box,'log',BLANK);var dr=box.querySelector('[data-draft]');dr.onchange=function(){o.rec.gm_only=dr.checked;touch('log',true);};
+      box.querySelector('[data-close]').onclick=function(){if(o.dirty&&!confirm('Close with unsaved changes?'))return;ed.log=null;drawAll(true);};
+      var rm=box.querySelector('[data-rm]');if(rm)rm.onclick=function(){remove('log','this log entry');};}
+    var n=box.querySelector('[data-new]');if(n)n.onclick=function(){if(open('log',{id:null,kind:'log',data:{date:today(),type:'Recap',title:'',episode:'',body:''},gm_only:true}))drawAll(true);};
+    box.querySelectorAll('[data-ed]').forEach(function(b){b.onclick=function(){var r=recs.filter(function(z){return z.id===b.dataset.ed;})[0];if(r&&open('log',copy(r))){drawAll(true);box.scrollIntoView({behavior:'smooth'});}};});}
+
+  // drawAll(force): every area of this script.
+  function drawAll(force){drawCompany(force);drawShip(force);drawAI(force);drawFragments(force);drawMemorial(force);drawPlayers(force);drawLedger(force);drawLog(force);}
+  // the other scripts' data: character sheets (Personnel) and assets (Assets), sent as events whenever they change.
+  // a sheet whose player isn't in the username list yet (a first character just made): fetch the list again.
+  document.addEventListener('crew-rows',function(e){rows=e.detail.rows||[];drawCompany(false);drawMemorial(false);drawPlayers(false);
+    if(user&&sb&&rows.some(function(r){return r.player&&!players.some(function(p){return p.id===r.player;});}))sb.rpc('crew_players').then(function(x){if(x.data){players=x.data;drawMemorial(false);drawPlayers(false);}});});
+  document.addEventListener('crew-assets',function(e){assets=e.detail.assets||[];drawCompany(false);drawShip(false);if(!ed.ai)drawAI(false);});
+  // refresh every 15 seconds while nothing here is unsaved; reload on log in / out (and pick the default tab if none was linked).
+  setInterval(function(){if(!KINDS.some(function(k){return ed[k]&&ed[k].dirty;})&&!document.hidden)load();},15000);
+  document.addEventListener('otw-auth',function(){var u=A.user();if((u&&u.id)!==(user&&user.id))KINDS.forEach(function(k){ed[k]=null;});if(!location.hash)tab('');load();});
+  load();
+  window.addEventListener('beforeunload',function(e){if(KINDS.some(function(k){return ed[k]&&ed[k].dirty;})){e.preventDefault();e.returnValue='';}});
 });
 </script>

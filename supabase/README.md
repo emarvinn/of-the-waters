@@ -52,6 +52,19 @@ To remove a player: **Authentication** > **Users** > the user > **Delete user**.
 
 On the free plan Supabase pauses a project after 7 days with little activity. The website still works when paused (the map is plain files); only logging in and the queue stop. Resume it in the dashboard: **Resume project**. Data is kept.
 
+## Crew continuity (Company, Ship & AI, Memorial, Ship's log)
+
+The Crew page is organised as a company that outlives its members, in tabs: **Company · Ship & AI · Personnel · Memorial · Assets & ledger · Contacts · Ship's log**. All of it lives in `crew_records`:
+
+| Kind | What it is | Who can change it |
+|---|---|---|
+| `company` | One record: name, registry, founding date, home port, partners, flagship, Bankruptcy Save, reputation, charter, notes, the **ledger** (opening balance + entries) and the ship's **service history** (kept here so it survives the ship) | Any login |
+| `ai` | The ship's AI profile: name, construct type, who it was mapped from (as the crew knows it), the asset it is housed in, personality, how it speaks, directives, quirks, its opinions of crew past and present | GM on duty, owner |
+| `fragment` | A piece of the AI's buried past. Hidden from players (`gm_only`) until the GM presses **Reveal to players**, which stamps the date and clears the GM's "reveal when" reminder | GM on duty, owner |
+| `log` | Ship's log entries in the AI's voice (Recap, Hire, Obituary, Message, Ship status, Note). New entries start as drafts (`gm_only`); **Promote to crew** and **Write obituary** create drafts automatically | GM on duty, owner |
+
+Character sheets gained **Joined the company** and a date of loss (filled in automatically when Status leaves Active). Dead and retired characters move from Personnel to the **Memorial**, which also shows what the AI thought of them. **Player records** (Personnel tab) list each player's characters, total sessions survived and best High Score; usernames come from `crew_players()`, which lists only accounts that own a sheet. Asset type **AI core** lets the AI move to a new hull.
+
 ## Parameter register
 
 | Parameter | Value | Source | Role |
@@ -84,3 +97,8 @@ On the free plan Supabase pauses a project after 7 days with little activity. Th
 | GM documents | `Jump Era offline\data\gm-docs`, Markdown, sub-folders kept | Choice: refreshed by Claude from the vault notes before a publish | `gmDocs()` in `tools/vaultshim.js`; `/gm/` page |
 | marked | 18.2.0 (`assets/vendor/marked.umd.js`, MIT, `assets/vendor/marked-LICENSE.txt`) | npm `marked`, published 2026-11-09 | Renders the GM documents; raw HTML in them is shown as text |
 | Pause rule | 7 days of low activity (free plan) | [Supabase: Project pausing](https://supabase.com/docs/guides/platform/free-project-pausing), checked 2026-12-05 | Why the queue can be asleep after a break |
+| Record kinds | `asset`, `npc`, `company`, `ai`, `fragment`, `log` | Choice | `crew_records_kind_check` |
+| High Score | sessions a character has survived | Player's Survival Guide p. 18 (referenced, not quoted) | Player records sum and compare it per player |
+| Memorial contents | name, High Score, what killed them | Warden's Operations Manual, "Make every death count" (referenced, not quoted) | Memorial tab |
+| Bankruptcy Save | owner-operator company's yearly or quarterly roll, starts at 2d10+10 | Shipbreaker's Toolkit p. 41 (referenced, not quoted) | Company profile field; typed in by the crew |
+| Word lists | service history kinds, memory types, log entry types | Choice (campaign) | `HKINDS`, `FTYPES`, `LTYPES` in `crew/index.html` |
