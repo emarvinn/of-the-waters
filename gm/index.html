@@ -54,7 +54,7 @@ title: GM resources
     // not signed in: point to the login on the starmap.
     if(!s){st.innerHTML='This page is for GM logins. <a href="../starmap/">Log in on the starmap</a> (the Log in button), then come back.';return;}
     // the username for display: the part before @players.mothership.eliasmarvinney.com (login domain; parameter register).
-    var who=s.user.email.replace(/@players\.mothership\.eliasmarvinney\.com$/i,'');
+    var who=s.user.email.replace(/@players\.mothership\.eliasmarvinney\.com$/i,'').replace(/_gm$/i,'_GM');
     return sb.from('gm').select('user_id').then(function(g){
       // signed in but not a GM.
       if(!g.data||!g.data.length){st.textContent='Signed in as '+who+'. This page is for GM accounts (usernames ending in _GM).';return;}

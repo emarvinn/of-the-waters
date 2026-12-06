@@ -129,5 +129,5 @@
     // email(username): logins are usernames; each account's email is <username>@LOGIN_DOMAIN (nothing is ever sent there). A full email is used as typed.
     email:function(u){u=String(u||'').trim();return u.indexOf('@')>=0?u:u.toLowerCase()+'@'+LOGIN_DOMAIN;},
     // username(email): the reverse, for display.
-    username:function(e){e=String(e||'');return e.toLowerCase().endsWith('@'+LOGIN_DOMAIN)?e.slice(0,-LOGIN_DOMAIN.length-1):e;}};
+    username:function(e){e=String(e||'');return (e.toLowerCase().endsWith('@'+LOGIN_DOMAIN)?e.slice(0,-LOGIN_DOMAIN.length-1):e).replace(/_gm$/i,'_GM');}};
 })();
