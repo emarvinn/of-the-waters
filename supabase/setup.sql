@@ -393,3 +393,215 @@ drop policy if exists "ship_schematics: edit" on public.ship_schematics;
 create policy "ship_schematics: edit" on public.ship_schematics for all to authenticated
   using (exists (select 1 from public.crew_records r where r.id = asset_id and r.kind = 'asset' and (not r.gm_only or (select public.is_gm()) or (select public.is_owner()))))
   with check (exists (select 1 from public.crew_records r where r.id = asset_id and r.kind = 'asset' and (not r.gm_only or (select public.is_gm()) or (select public.is_owner()))));
+
+-- ============ Feedback, the owner's inbox, and messages ============
+-- Feedback: the Feedback button on every page (assets/feedback.js). Anyone may send, visitors included, but only through
+-- submit_feedback() below, which limits how much one visitor can send. Only the owner reads it all (the Inbox page, /inbox/);
+-- a logged-in sender sees their own and the owner's reply.
+create table if not exists public.feedback (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  -- the sender's account if logged in (null for visitors), and the name they gave (or their username).
+  author uuid references auth.users (id) on delete set null,
+  author_name text check (char_length(author_name) <= 80),
+  -- optional way to reach a visitor (they type it; never required).
+  contact text check (char_length(contact) <= 200),
+  -- what kind of note it is (the choices in the Feedback box).
+  kind text not null check (kind in ('suggestion', 'request', 'problem', 'other')),
+  -- the page it was sent from (path and #part), so the owner can see what it is about.
+  page text check (char_length(page) <= 300),
+  -- the note itself (up to 4,000 characters; choice, parameter register).
+  body text not null check (char_length(body) between 1 and 4000),
+  -- a one-way fingerprint of the sender's network address and the day (md5), only for the sending limits; it can't be
+  -- turned back into the address and changes every day.
+  sender_tag text,
+  -- the owner's handling: new → seen / planned / done / declined, and an optional reply the sender can read.
+  status text not null default 'new' check (status in ('new', 'seen', 'planned', 'done', 'declined')),
+  response text check (char_length(response) <= 4000),
+  responded_at timestamptz
+);
+alter table public.feedback enable row level security;
+revoke all on public.feedback from anon;
+-- no direct insert for anyone: sending goes through submit_feedback(). Reading, replying and deleting follow the rules below.
+grant select, update, delete on public.feedback to authenticated;
+drop policy if exists "feedback: own or owner" on public.feedback;
+create policy "feedback: own or owner" on public.feedback for select to authenticated
+  using (author = (select auth.uid()) or (select public.is_owner()));
+drop policy if exists "feedback: owner replies" on public.feedback;
+create policy "feedback: owner replies" on public.feedback for update to authenticated
+  using ((select public.is_owner())) with check ((select public.is_owner()));
+drop policy if exists "feedback: owner deletes" on public.feedback;
+create policy "feedback: owner deletes" on public.feedback for delete to authenticated using ((select public.is_owner()));
+create index if not exists feedback_status_created on public.feedback (status, created_at desc);
+
+-- submit_feedback(): the only way in. Limits (choices; parameter register): a visitor's address 5 notes an hour, all
+-- visitors together 30 an hour, a logged-in account 20 an hour. The address comes from the request headers PostgREST passes
+-- to the database (request.headers); if none is there, only the overall limits apply.
+create or replace function public.submit_feedback(p_kind text, p_page text, p_body text, p_name text default null, p_contact text default null)
+  returns bigint language plpgsql security definer set search_path = '' as $$
+declare h json; ip text; tag text; n int; new_id bigint; me uuid := auth.uid();
+begin
+  if p_body is null or char_length(btrim(p_body)) = 0 then raise exception 'Write something first.'; end if;
+  if char_length(p_body) > 4000 then raise exception 'Please keep it under 4,000 characters.'; end if;
+  -- the request's headers as JSON (null outside a web request); the first address in the forwarding chain.
+  begin h := nullif(current_setting('request.headers', true), '')::json; exception when others then h := null; end;
+  ip := coalesce(h ->> 'cf-connecting-ip', h ->> 'x-real-ip', split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1));
+  tag := case when coalesce(btrim(ip), '') = '' then null else md5(btrim(ip) || to_char(now(), 'YYYY-MM-DD')) end;
+  if me is null then
+    if tag is not null then
+      select count(*) into n from public.feedback where sender_tag = tag and created_at > now() - interval '1 hour';
+      if n >= 5 then raise exception 'Thanks! That is a lot of feedback for one hour; please send the rest a little later.'; end if;
+    end if;
+    select count(*) into n from public.feedback where author is null and created_at > now() - interval '1 hour';
+    if n >= 30 then raise exception 'The feedback box is full for the moment; please try again in an hour.'; end if;
+  else
+    select count(*) into n from public.feedback where author = me and created_at > now() - interval '1 hour';
+    if n >= 20 then raise exception 'That is a lot of feedback for one hour; please send the rest a little later.'; end if;
+  end if;
+  insert into public.feedback (author, author_name, contact, kind, page, body, sender_tag)
+  values (me,
+          left(coalesce(nullif(btrim(p_name), ''), regexp_replace(split_part(auth.jwt() ->> 'email', '@', 1), '_gm$', '_GM')), 80),
+          left(nullif(btrim(p_contact), ''), 200),
+          case when p_kind in ('suggestion', 'request', 'problem', 'other') then p_kind else 'other' end,
+          left(p_page, 300), p_body, tag)
+  returning id into new_id;
+  return new_id;
+end $$;
+revoke execute on function public.submit_feedback(text, text, text, text, text) from public;
+grant execute on function public.submit_feedback(text, text, text, text, text) to anon, authenticated;
+
+-- Map change requests (proposals) get the same kind of reply from the Inbox page; the sender sees it under the Feedback box.
+alter table public.proposals add column if not exists response text check (char_length(response) <= 4000);
+alter table public.proposals add column if not exists responded_at timestamptz;
+
+-- ---- Messages (the Messages page, /messages/): logins only, never visitors.
+-- threads: one conversation. public = every login can read and reply; group and private = only its members.
+create table if not exists public.threads (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('public', 'group', 'private')),
+  title text check (char_length(title) <= 120),
+  created_by uuid default auth.uid() references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  -- the newest message's time and author, kept up to date by a trigger, for sorting and the unread marks.
+  last_at timestamptz not null default now(),
+  last_by uuid
+);
+-- thread_members: who is in a group or private conversation (public ones have none).
+create table if not exists public.thread_members (
+  thread_id uuid not null references public.threads (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  primary key (thread_id, user_id)
+);
+-- thread_reads: when each login last read each conversation (only their own rows), for the unread marks.
+create table if not exists public.thread_reads (
+  thread_id uuid not null references public.threads (id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key (thread_id, user_id)
+);
+-- messages: the posts. author_name is filled in from the login (username, _GM shown as such) by a trigger.
+create table if not exists public.messages (
+  id bigint generated always as identity primary key,
+  thread_id uuid not null references public.threads (id) on delete cascade,
+  author uuid default auth.uid() references auth.users (id) on delete set null,
+  author_name text,
+  body text not null check (char_length(body) between 1 and 8000),
+  created_at timestamptz not null default now(),
+  edited_at timestamptz
+);
+create index if not exists messages_thread_created on public.messages (thread_id, created_at);
+create index if not exists threads_last on public.threads (last_at desc);
+alter table public.threads enable row level security;
+alter table public.thread_members enable row level security;
+alter table public.thread_reads enable row level security;
+alter table public.messages enable row level security;
+revoke all on public.threads, public.thread_members, public.thread_reads, public.messages from anon;
+-- conversations are started through start_thread() below; members and reads and messages through the rules here.
+grant select, delete on public.threads to authenticated;
+grant select on public.thread_members to authenticated;
+grant select, insert, update, delete on public.thread_reads to authenticated;
+grant select, insert, update, delete on public.messages to authenticated;
+-- in_thread(t): the signed-in login may read conversation t (public, or a member). Security definer so the rules can look
+-- at members without the rules on members getting in the way.
+create or replace function public.in_thread(t uuid) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.threads x where x.id = t and (x.kind = 'public'
+    or exists (select 1 from public.thread_members m where m.thread_id = t and m.user_id = (select auth.uid())))) $$;
+revoke execute on function public.in_thread(uuid) from public, anon;
+grant execute on function public.in_thread(uuid) to authenticated;
+drop policy if exists "threads: read" on public.threads;
+create policy "threads: read" on public.threads for select to authenticated using ((select public.in_thread(id)));
+drop policy if exists "threads: delete" on public.threads;
+-- whoever started a conversation can delete it; the owner can delete public ones (moderation).
+create policy "threads: delete" on public.threads for delete to authenticated
+  using (created_by = (select auth.uid()) or (kind = 'public' and (select public.is_owner())));
+drop policy if exists "thread_members: read" on public.thread_members;
+create policy "thread_members: read" on public.thread_members for select to authenticated using ((select public.in_thread(thread_id)));
+drop policy if exists "thread_reads: own" on public.thread_reads;
+create policy "thread_reads: own" on public.thread_reads for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()) and (select public.in_thread(thread_id)));
+drop policy if exists "messages: read" on public.messages;
+create policy "messages: read" on public.messages for select to authenticated using ((select public.in_thread(thread_id)));
+drop policy if exists "messages: post" on public.messages;
+create policy "messages: post" on public.messages for insert to authenticated
+  with check (author = (select auth.uid()) and (select public.in_thread(thread_id)));
+drop policy if exists "messages: edit own" on public.messages;
+create policy "messages: edit own" on public.messages for update to authenticated
+  using (author = (select auth.uid())) with check (author = (select auth.uid()));
+drop policy if exists "messages: delete" on public.messages;
+-- authors delete their own; the owner can delete posts in public conversations (moderation).
+create policy "messages: delete" on public.messages for delete to authenticated
+  using (author = (select auth.uid()) or ((select public.is_owner()) and exists (select 1 from public.threads x where x.id = thread_id and x.kind = 'public')));
+-- message_touch(): stamps the author's name, marks edits, and moves the conversation's last_at / last_by.
+create or replace function public.message_touch() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    new.author_name := regexp_replace(split_part(coalesce(auth.jwt() ->> 'email', ''), '@', 1), '_gm$', '_GM');
+    new.created_at := now(); new.edited_at := null;
+    update public.threads set last_at = now(), last_by = new.author where id = new.thread_id;
+  else
+    new.author_name := old.author_name; new.created_at := old.created_at; new.thread_id := old.thread_id; new.edited_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists messages_touch on public.messages;
+create trigger messages_touch before insert or update on public.messages for each row execute function public.message_touch();
+-- start_thread(kind, title, members, first message): starts a conversation with its members and first post in one step.
+-- private = exactly one other person (an existing private conversation between the same two is reused); group = at least one
+-- other; public = everyone (members ignored). Returns the conversation's id.
+create or replace function public.start_thread(p_kind text, p_title text, p_members uuid[], p_body text)
+  returns uuid language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); t uuid; others uuid[];
+begin
+  if me is null then raise exception 'Log in to send messages.'; end if;
+  if p_kind not in ('public', 'group', 'private') then raise exception 'Unknown conversation type.'; end if;
+  if p_body is null or char_length(btrim(p_body)) = 0 then raise exception 'Write a message first.'; end if;
+  -- the other members: real accounts only, without the sender, no repeats.
+  select coalesce(array_agg(distinct u.id), '{}') into others from auth.users u where u.id = any (coalesce(p_members, '{}')) and u.id <> me;
+  if p_kind = 'private' and cardinality(others) <> 1 then raise exception 'A private message goes to exactly one person.'; end if;
+  if p_kind = 'group' and cardinality(others) < 1 then raise exception 'Choose at least one other person for a group.'; end if;
+  if p_kind <> 'private' and coalesce(btrim(p_title), '') = '' then raise exception 'Give the conversation a title.'; end if;
+  if p_kind = 'private' then
+    select x.id into t from public.threads x where x.kind = 'private'
+      and exists (select 1 from public.thread_members m where m.thread_id = x.id and m.user_id = me)
+      and exists (select 1 from public.thread_members m where m.thread_id = x.id and m.user_id = others[1]) limit 1;
+  end if;
+  if t is null then
+    insert into public.threads (kind, title, created_by) values (p_kind, left(nullif(btrim(p_title), ''), 120), me) returning id into t;
+    if p_kind <> 'public' then
+      insert into public.thread_members (thread_id, user_id) select t, x from unnest(others || me) x;
+    end if;
+  end if;
+  insert into public.messages (thread_id, author, body) values (t, me, left(p_body, 8000));
+  insert into public.thread_reads (thread_id, user_id, read_at) values (t, me, now())
+    on conflict (thread_id, user_id) do update set read_at = excluded.read_at;
+  return t;
+end $$;
+revoke execute on function public.start_thread(text, text, uuid[], text) from public, anon;
+grant execute on function public.start_thread(text, text, uuid[], text) to authenticated;
+-- message_directory(): everyone who can log in (players and GM accounts), for choosing whom to write to. Logins only.
+create or replace function public.message_directory() returns table (id uuid, username text)
+  language sql stable security definer set search_path = '' as $$
+  select u.id, regexp_replace(split_part(u.email, '@', 1), '_gm$', '_GM') from auth.users u
+  where u.email like '%@players.mothership.eliasmarvinney.com' order by 2 $$;
+revoke execute on function public.message_directory() from public, anon;
+grant execute on function public.message_directory() to authenticated;

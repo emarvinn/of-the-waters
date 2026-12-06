@@ -13,6 +13,9 @@
   var ROOT=new URL('..',document.currentScript.src).href;
   // sb = client, user = signed-in account, gm = whether it is a GM account, msg = last message in the dialog.
   var sb=null,user=null,gm=false,msg='',msgOk=false,beatT=0;
+  // owner = the site manager's account (Inbox link); unread = conversations with posts not yet read; inbox = new feedback and
+  // pending map change requests (owner only); COUNT_MS = how often those counts are re-read (choice; parameter register).
+  var owner=false,unread=0,inbox=0,countT=0,COUNT_MS=60000;
   // esc(): safe text for HTML.
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
   // email()/username(): username <-> login email.
@@ -34,13 +37,26 @@
       setRole(false);sb.auth.signOut({scope:'local'}).then(function(){user=null;gm=false;msg='Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.';msgOk=false;open();paint();});}});},30000);}
   // refresh(): who is signed in; for a GM account, take (or keep) the lock; then redraw.
   function refresh(){return load().then(function(c){return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;gm=false;
-      if(!user){setRole(false);return;}
+      if(!user){setRole(false);owner=false;unread=0;inbox=0;return;}
+      // the owner table shows each login only its own row; then the header counts (not waited for).
+      sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);counts();});
       // the gm table shows each login only its own row (rules in supabase/setup.sql).
       return sb.from('gm').select('user_id').then(function(g){if(!(g.data&&g.data.length)){setRole(false);return;}
         return sb.rpc('claim_gm_lock').then(function(l){
           // refused: sign this browser out and say why.
           if(l.error||!l.data||!l.data.ok){var m=lockMsg(l.data);setRole(false);return sb.auth.signOut({scope:'local'}).then(function(){user=null;msg=m;msgOk=false;open();});}
           gm=true;setRole(true);beat();});});}).then(paint).catch(function(e){msg=e.message||String(e);msgOk=false;paint();});}
+  // counts(): unread conversations (threads newer than this login's read mark whose newest post isn't theirs) and, for the
+  // owner, new feedback plus pending map change requests (count only: head requests, supabase-js select with count).
+  function counts(){if(!user||!sb)return;clearTimeout(countT);countT=setTimeout(counts,COUNT_MS);
+    var q=[sb.from('threads').select('id,last_at,last_by').order('last_at',{ascending:false}).limit(300),sb.from('thread_reads').select('thread_id,read_at').eq('user_id',user.id)];
+    if(owner)q.push(sb.from('feedback').select('id',{count:'exact',head:true}).eq('status','new'),sb.from('proposals').select('id',{count:'exact',head:true}).eq('status','pending'));
+    Promise.all(q).then(function(x){var rd={};((x[1]&&x[1].data)||[]).forEach(function(r){rd[r.thread_id]=r.read_at;});
+      unread=((x[0]&&x[0].data)||[]).filter(function(t){return t.last_by&&t.last_by!==user.id&&(!rd[t.id]||new Date(t.last_at)>new Date(rd[t.id]));}).length;
+      inbox=owner?((x[2]&&x[2].count)||0)+((x[3]&&x[3].count)||0):0;paint();},function(){});}
+  // the Messages page reports when something was read, and a tab coming back into view re-counts.
+  document.addEventListener('otw-messages-read',function(){setTimeout(counts,500);});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)counts();});
   // ---- the dialog (one for the whole site; styles in assets/site.css, .auth-*)
   var box=document.createElement('div');box.className='auth-box';box.hidden=true;box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-labelledby','authT');
   box.innerHTML='<div class="auth-in"></div>';document.body.appendChild(box);var inner=box.firstChild;
@@ -55,7 +71,7 @@
       '<label>Password<input id="authP" type="password" autocomplete="current-password" required></label>'+
       '<div class="auth-row"><button class="auth-btn pri" type="submit">Log in</button><span class="auth-sp"></span><button class="auth-btn" type="button" data-x>Cancel</button></div></form>';
     else h='<h2 id="authT">'+(gm?'GM account':'Player account')+'</h2><p>Signed in as <b>'+esc(username(user.email))+'</b>'+(gm?' (GM). You hold this GM account until you log out.':'.')+'</p>'+
-      '<div class="auth-links"><a href="'+ROOT+'starmap/">Starmap'+(gm?' (GM view)':'')+'</a>'+(gm?'<a href="'+ROOT+'gm/">GM resources</a><a href="'+ROOT+'chronology/">Chronology (GM view)</a>':'')+'</div>'+
+      '<div class="auth-links"><a href="'+ROOT+'starmap/">Starmap'+(gm?' (GM view)':'')+'</a><a href="'+ROOT+'messages/">Messages</a>'+(owner?'<a href="'+ROOT+'inbox/">Inbox</a>':'')+(gm?'<a href="'+ROOT+'gm/">GM resources</a><a href="'+ROOT+'chronology/">Chronology (GM view)</a>':'')+'</div>'+
       '<h3>Password</h3><div class="auth-row"><input id="authN" type="password" autocomplete="new-password" placeholder="New password (8+ characters)"><button class="auth-btn" type="button" id="authPw">Change</button></div>'+
       '<div class="auth-row"><button class="auth-btn" type="button" id="authOut">Log out</button><span class="auth-sp"></span><button class="auth-btn" type="button" data-x>Close</button></div>';
     if(msg)h+='<p class="'+(msgOk?'auth-ok':'auth-err')+'" role="status">'+esc(msg)+'</p>';
@@ -75,17 +91,20 @@
     var out=inner.querySelector('#authOut');
     // Log out: a GM account frees its lock first (release_gm_lock), then the session is cleared from this browser.
     if(out)out.onclick=function(){clearInterval(beatT);(gm?sb.rpc('release_gm_lock'):Promise.resolve()).then(function(){},function(){}).then(function(){return sb.auth.signOut({scope:'local'});})
-      .then(function(){user=null;gm=false;setRole(false);msg='Logged out.';msgOk=true;paint();});};}
+      .then(function(){user=null;gm=false;owner=false;unread=0;inbox=0;clearTimeout(countT);setRole(false);msg='Logged out.';msgOk=true;paint();});};}
   // paint(): fills every [data-auth] slot (the header button, the homepage panel) and redraws the dialog if open.
   function paint(){document.querySelectorAll('[data-auth]').forEach(function(el){var kind=el.getAttribute('data-auth');
-      if(kind==='header')el.innerHTML=user?'<button class="auth-chip" type="button">'+esc(username(user.email))+(gm?' <span class="auth-gm">GM</span>':'')+'</button>':'<button class="auth-cta" type="button">Log in</button>';
+      // the header: for a login, Messages (and Inbox for the owner) with their counts, then the account button.
+      var here=location.pathname.replace(/\/+$/,'/');
+      function nav(path,label,n){return '<a class="auth-nav" href="'+ROOT+path+'"'+(new URL(ROOT+path).pathname===here?' aria-current="page"':'')+'>'+label+(n?'<span class="auth-n" aria-label="'+n+' new">'+n+'</span>':'')+'</a>';}
+      if(kind==='header')el.innerHTML=user?nav('messages/','Messages',unread)+(owner?nav('inbox/','Inbox',inbox):'')+'<button class="auth-chip" type="button">'+esc(username(user.email))+(gm?' <span class="auth-gm">GM</span>':'')+'</button>':'<button class="auth-cta" type="button">Log in</button>';
       else el.innerHTML=user?'<p class="auth-hi">Signed in as <b>'+esc(username(user.email))+'</b>'+(gm?' <span class="auth-gm">GM</span>':'')+'</p><div class="auth-links"><a class="auth-btn pri" href="'+ROOT+'starmap/">Open the starmap'+(gm?' (GM view)':'')+'</a>'+(gm?'<a class="auth-btn" href="'+ROOT+'gm/">GM resources</a>':'')+'<button class="auth-btn" type="button">Account</button></div>'
         :'<p class="auth-hi">Crew and GMs: log in to send map changes to the GM, or to run a session.</p><button class="auth-cta big" type="button">Log in</button>';
       el.querySelectorAll('button').forEach(function(b){b.onclick=open;});});
     if(!box.hidden)draw();}
   // window.OTWAuth: lets other pages (the Crew page) share this login: the client, who is signed in, whether they hold the GM lock,
   // the log-in dialog, and an 'otw-auth' event fired on every change (CustomEvent, MDN).
-  window.OTWAuth={client:load,user:function(){return user;},gm:function(){return gm;},open:open,username:username};
+  window.OTWAuth={client:load,user:function(){return user;},gm:function(){return gm;},owner:function(){return owner;},open:open,username:username};
   var _paint=paint;paint=function(){_paint();try{document.dispatchEvent(new CustomEvent('otw-auth',{detail:{user:user,gm:gm}}));}catch(e){}};
   // start: draw signed-out slots at once; if this browser holds a saved login, restore it (loads the library only then).
   paint();var saved=false;try{saved=!!localStorage.getItem(AUTH_KEY);}catch(e){}if(saved)refresh();

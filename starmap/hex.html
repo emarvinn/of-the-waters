@@ -3348,4 +3348,5 @@ addEventListener('pagehide',()=>{flush()}); // write any pending change when lea
 new ResizeObserver(()=>{if(!view.w)return;const el=$('map'),a=el.clientWidth/Math.max(1,el.clientHeight);view.h=view.w/a;$('map').setAttribute('viewBox',`${view.x} ${view.y} ${view.w} ${view.h}`);ctrZoom()}).observe($('wrap')); // keep aspect on resize
 }
 </script>
+<script src="../assets/feedback.js" data-pos="left"></script>
 </body></html>

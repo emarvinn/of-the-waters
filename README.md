@@ -9,6 +9,9 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 - `world-classes/`: the world-classification reference
 - `gm/`: GM resources, shown only to GM logins (content fetched after login)
 - `crew/`: the Crew page, organised as a company that outlives its crew (company, ship and its AI, personnel, memorial, assets and ledger, contacts, ship's log; crew locations)
+- `inbox/`: the site manager's Inbox (feedback from the Feedback button and map change requests, with replies)
+- `messages/`: Messages for logins (public, group and private conversations)
+- `assets/feedback.js`: the Feedback button on every page
 - `assets/crewlink.js`: `window.OTWCrew`, the bridge the hex map uses to link crew tokens to character sheets and to load and save ship schematics (see `supabase/README.md`)
 - `assets/auth.js`: the site-wide login (header button on every page, login panel on the homepage)
 - `supabase/`: setup for logins, GM material and the approval queue (`setup.sql`, `README.md`); not published

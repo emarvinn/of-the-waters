@@ -1,0 +1,160 @@
+---
+layout: default
+title: Messages
+---
+<!-- Messages: a simple message board for logins (players and GM accounts; never visitors). Public conversations are open to
+     every login; group conversations to the people chosen; private ones to two people. Tables threads, thread_members,
+     thread_reads and messages, and the functions start_thread() and message_directory(), in supabase/setup.sql; the database
+     rules decide who reads what. Links: #t=<conversation id> opens one; #to=<account id> starts a private message.
+     Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<style>
+.mb{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:20px;align-items:start;margin-top:12px}
+@media (max-width:760px){.mb{grid-template-columns:1fr}.mb.reading .mb-side{display:none}.mb:not(.reading) .mb-main{display:none}}
+.mb-side,.mb-main{min-width:0}
+.mb-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.mb-btn{font:600 11px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:8px 11px;border-radius:5px;border:1px solid var(--rule-hi);background:transparent;color:inherit;cursor:pointer}
+.mb-btn.pri{background:var(--warm);border-color:var(--warm);color:#111}
+.mb-btn[aria-pressed=true]{border-color:var(--warm);color:var(--warm)}
+.mb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.mb-list button{all:unset;cursor:pointer;display:block;width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--rule);border-radius:6px}
+.mb-list button[aria-current]{border-color:var(--warm);background:#ffffff0d}
+.mb-list .t{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mb-list .m{display:block;font:500 10px/1.5 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.mb-list .unread .t::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warm);margin-right:6px;vertical-align:middle}
+.mb-kind{font:600 9px/1 var(--f-mono);letter-spacing:.1em;border:1px solid currentColor;border-radius:3px;padding:2px 4px;margin-right:6px}
+.mb-head h2{margin:0;font:700 22px/1.2 var(--f-display);overflow-wrap:anywhere}
+.mb-head .m{font:500 11px/1.5 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
+.mb-msgs{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.mb-msg{border:1px solid var(--rule-hi);border-radius:8px;background:var(--panel);padding:10px 12px}
+.mb-msg.mine{border-color:var(--accent)}
+.mb-msg .who{font:600 12px/1.4 var(--f-mono);letter-spacing:.04em}.mb-msg .who small{color:var(--dim);font-weight:500}
+.mb-msg .body{margin-top:4px;overflow-wrap:anywhere;line-height:1.5}.mb-msg .body p{margin:0 0 6px}
+.mb-msg .acts{display:flex;gap:6px;margin-top:6px}.mb-msg .acts button{all:unset;cursor:pointer;font:500 10px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.mb textarea,.mb input[type=text],.mb select{display:block;width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--rule-hi);background:transparent;color:inherit;font:inherit}
+.mb textarea{min-height:90px;resize:vertical}
+.mb label{display:block;margin-top:10px;font:600 11px/1.3 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.mb-people{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:4px 10px;margin-top:6px;max-height:220px;overflow:auto}
+.mb-people label{margin:0;display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font:14px var(--f-body,inherit);color:inherit}
+.mb-err{color:#ff8f7a}.mb-ok{color:#9be29b}.mb-note{color:var(--dim)}
+</style>
+<div class="eyebrow">Crew and GMs</div>
+<h1>Messages</h1>
+<p class="mb-note" id="mbState">Checking your login…</p>
+<div class="mb" id="mb" hidden>
+  <div class="mb-side">
+    <div class="mb-bar"><button class="mb-btn pri" type="button" id="mbNew">New message</button></div>
+    <div class="mb-bar" role="group" aria-label="Show"><button class="mb-btn" type="button" data-f="all" aria-pressed="true">All</button><button class="mb-btn" type="button" data-f="public" aria-pressed="false">Public</button><button class="mb-btn" type="button" data-f="group" aria-pressed="false">Group</button><button class="mb-btn" type="button" data-f="private" aria-pressed="false">Private</button></div>
+    <ul class="mb-list" id="mbList"></ul>
+  </div>
+  <div class="mb-main" id="mbMain"></div>
+</div>
+<script>
+// waits for the site login (assets/auth.js loads after the page content; DOMContentLoaded, MDN).
+document.addEventListener('DOMContentLoaded',function(){
+  // A = shared login; sb = client; user = signed-in account; owner = site manager (may remove public posts).
+  // dir = everyone who can log in {id: username}; threads, members {threadId: [userIds]}, reads {threadId: time};
+  // cur = open conversation id (or 'new'); msgs = its messages; filter = list filter; draft = new-message form values.
+  var A=window.OTWAuth,sb=null,user=null,owner=false,dir={},threads=[],members={},reads={},cur=null,msgs=[],filter='all',err='',draft=null;
+  // how often the list and the open conversation are re-read (choice; parameter register), and how many messages are shown.
+  var POLL_MS=10000,MAX_MSGS=500,MAX_LEN=8000;
+  var $=function(id){return document.getElementById(id);};
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function paras(t){return String(t||'').trim().split(/\n\s*\n/).map(function(p){return '<p>'+esc(p).replace(/\n/g,'<br>')+'</p>';}).join('');}
+  function when(t){var d=new Date(t),n=new Date();return d.toDateString()===n.toDateString()?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString([],{month:'short',day:'numeric'})+' '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}
+  // name(id): an account's username ("someone" if it has gone).
+  function name(id){return dir[id]||'someone';}
+  // title(t): a conversation's title; a private one is named after the other person.
+  function title(t){if(t.kind!=='private')return t.title||'(untitled)';var o=(members[t.id]||[]).filter(function(u){return u!==user.id;});return o.length?name(o[0]):'(private)';}
+  // unread(t): newer than this login last read it, and the newest post isn't their own.
+  function unread(t){return t.last_by&&t.last_by!==user.id&&(!reads[t.id]||new Date(t.last_at)>new Date(reads[t.id]));}
+  // load(): who is signed in, the directory, the conversations this login can see, their members, and read marks.
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user){$('mb').hidden=true;$('mbState').innerHTML='Messages are for the crew and GMs. <a href="#" id="mbLogin">Log in</a> to read and write.';$('mbLogin').onclick=function(e){e.preventDefault();A.open();};return;}
+      return Promise.all([sb.rpc('message_directory'),sb.from('owner').select('user_id')]).then(function(x){if(x[0].error)throw x[0].error;dir={};(x[0].data||[]).forEach(function(d){dir[d.id]=d.username;});owner=!!(x[1].data&&x[1].data.length);
+        $('mbState').textContent='Signed in as '+(dir[user.id]||String(user.email).split('@')[0])+'. Public conversations are open to every login; group and private ones only to the people in them.';$('mb').hidden=false;
+        return refresh();}).then(route);})
+    .catch(function(e){$('mbState').textContent='Could not load messages ('+(e.message||e)+'). If the database setup is older than this page, rerun supabase/setup.sql.';});}
+  // refresh(): the conversation list (newest activity first), members and read marks; then the open conversation.
+  function refresh(){return Promise.all([sb.from('threads').select('id,kind,title,created_by,created_at,last_at,last_by').order('last_at',{ascending:false}).limit(300),
+      sb.from('thread_members').select('thread_id,user_id'),sb.from('thread_reads').select('thread_id,read_at').eq('user_id',user.id)]).then(function(x){
+      if(x[0].error)throw x[0].error;threads=x[0].data||[];members={};(x[1].data||[]).forEach(function(m){(members[m.thread_id]=members[m.thread_id]||[]).push(m.user_id);});
+      reads={};(x[2].data||[]).forEach(function(r){reads[r.thread_id]=r.read_at;});drawList();
+      if(cur&&cur!=='new')return openThread(cur,true);});}
+  // route(): the address decides what opens: #t=<id> a conversation, #to=<id> a new private message to that person.
+  function route(){var h=location.hash.slice(1),m;
+    if((m=/^t=(.+)$/.exec(h))&&threads.some(function(t){return t.id===m[1];}))openThread(m[1]);
+    else if((m=/^to=(.+)$/.exec(h))&&dir[m[1]]&&m[1]!==user.id){draft={kind:'private',to:[m[1]],title:'',body:''};cur='new';drawNew();}
+    else if(!cur)drawEmpty();}
+  // ---- the list
+  document.querySelectorAll('[data-f]').forEach(function(b){b.onclick=function(){filter=b.dataset.f;document.querySelectorAll('[data-f]').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});drawList();};});
+  function drawList(){var l=threads.filter(function(t){return filter==='all'||t.kind===filter;});
+    $('mbList').innerHTML=l.map(function(t){return '<li class="'+(unread(t)?'unread':'')+'"><button type="button" data-t="'+esc(t.id)+'"'+(t.id===cur?' aria-current="true"':'')+'><span class="t">'+esc(title(t))+'</span>'+
+      '<span class="m"><span class="mb-kind">'+esc(t.kind)+'</span>'+esc(when(t.last_at))+(t.kind==='group'?' · '+(members[t.id]||[]).length+' people':'')+'</span></button></li>';}).join('')||'<li class="mb-note">No conversations yet.</li>';
+    $('mbList').querySelectorAll('[data-t]').forEach(function(b){b.onclick=function(){openThread(b.dataset.t);};});}
+  function drawEmpty(){$('mb').classList.remove('reading');$('mbMain').innerHTML='<p class="mb-note">Choose a conversation, or start one with New message.</p>';}
+  // ---- a conversation
+  // openThread(id, quiet): its messages (oldest first, the latest MAX_MSGS), then mark it read. quiet = a background refresh
+  // that keeps a reply being typed.
+  function openThread(id,quiet){var t=threads.filter(function(x){return x.id===id;})[0];if(!t)return Promise.resolve();
+    if(!quiet&&cur==='new'&&draft&&draft.body&&!confirm('Discard the message you were writing?'))return Promise.resolve();
+    if(!quiet){cur=id;err='';try{history.replaceState(null,'','#t='+id);}catch(e){}}
+    return sb.from('messages').select('id,author,author_name,body,created_at,edited_at').eq('thread_id',id).order('created_at',{ascending:false}).limit(MAX_MSGS).then(function(r){
+      if(r.error)throw r.error;var fresh=(r.data||[]).reverse(),changed=!quiet||fresh.length!==msgs.length||(fresh.length&&msgs.length&&fresh[fresh.length-1].id!==msgs[msgs.length-1].id)||fresh.some(function(m,i){return !msgs[i]||msgs[i].edited_at!==m.edited_at;});
+      msgs=fresh;if(changed)drawThread(t,quiet);markRead(t);}).catch(function(e){err='Could not load this conversation: '+(e.message||e);drawThread(t);});}
+  // markRead(t): remembers it was read now (upsert into thread_reads), and clears its unread dot.
+  function markRead(t){if(!unread(t)&&reads[t.id])return;var now=new Date().toISOString();reads[t.id]=now;drawList();
+    sb.from('thread_reads').upsert({thread_id:t.id,user_id:user.id,read_at:now}).then(function(){document.dispatchEvent(new CustomEvent('otw-messages-read'));});}
+  function drawThread(t,quiet){var box=$('mbMain'),typed=box.querySelector('#mbReply'),keep=typed?typed.value:'',focus=typed&&document.activeElement===typed;
+    $('mb').classList.add('reading');
+    var who=t.kind==='public'?'Public · everyone with a login':(t.kind==='private'?'Private · you and '+esc(title(t)):'Group · '+(members[t.id]||[]).map(function(u){return esc(u===user.id?'you':name(u));}).join(', '));
+    var h='<div class="mb-bar"><button class="mb-btn" type="button" data-back>← All conversations</button><span style="flex:1"></span>'+(t.created_by===user.id||(owner&&t.kind==='public')?'<button class="mb-btn" type="button" data-delt>Delete conversation</button>':'')+'</div>'+
+      '<div class="mb-head"><h2>'+esc(title(t))+'</h2><div class="m">'+who+'</div></div><div class="mb-msgs">'+
+      msgs.map(function(m){var mine=m.author===user.id,mod=owner&&t.kind==='public';return '<article class="mb-msg'+(mine?' mine':'')+'" data-m="'+m.id+'"><div class="who">'+esc(m.author_name||name(m.author))+' <small>'+esc(when(m.created_at))+(m.edited_at?' · edited':'')+'</small></div><div class="body">'+paras(m.body)+'</div>'+
+        (mine||mod?'<div class="acts">'+(mine?'<button type="button" data-edit>Edit</button>':'')+'<button type="button" data-delm>Delete</button></div>':'')+'</article>';}).join('')+'</div>'+
+      '<label>Reply<textarea id="mbReply" maxlength="'+MAX_LEN+'" placeholder="Write a reply (Ctrl+Enter sends)"></textarea></label><div class="mb-bar" style="margin-top:8px"><button class="mb-btn pri" type="button" id="mbSend">Send</button>'+(err?'<span class="mb-err">'+esc(err)+'</span>':'')+'</div>';
+    box.innerHTML=h;var ta=box.querySelector('#mbReply');ta.value=keep;if(focus)ta.focus();
+    if(!quiet){var last=box.querySelector('.mb-msg:last-of-type');if(last&&window.innerWidth<=760)box.scrollIntoView();}
+    box.querySelector('[data-back]').onclick=function(){cur=null;try{history.replaceState(null,'',location.pathname);}catch(e){}drawList();drawEmpty();};
+    var dt=box.querySelector('[data-delt]');if(dt)dt.onclick=function(){if(!confirm('Delete this whole conversation for everyone? This cannot be undone.'))return;
+      sb.from('threads').delete().eq('id',t.id).select('id').then(function(r){if(r.error||!r.data||!r.data.length)throw r.error||new Error('not allowed');cur=null;threads=threads.filter(function(x){return x.id!==t.id;});drawList();drawEmpty();}).catch(function(e){err='Could not delete: '+(e.message||e);drawThread(t);});};
+    // send: insert into messages (the database stamps the author and moves the conversation to the top).
+    function send(){var v=ta.value.trim();if(!v)return;$('mbSend').disabled=true;sb.from('messages').insert({thread_id:t.id,author:user.id,body:v.slice(0,MAX_LEN)}).then(function(r){if(r.error)throw r.error;ta.value='';err='';return refresh();})
+      .then(function(){return openThread(t.id);}).catch(function(e){err='Could not send: '+(e.message||e);$('mbSend').disabled=false;});}
+    box.querySelector('#mbSend').onclick=send;ta.addEventListener('keydown',function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send();}});
+    box.querySelectorAll('[data-m]').forEach(function(el){var id=+el.dataset.m,m=msgs.filter(function(x){return x.id===id;})[0];
+      var ed=el.querySelector('[data-edit]');if(ed)ed.onclick=function(){var v=prompt('Edit your message',m.body);if(v==null||!v.trim()||v===m.body)return;
+        sb.from('messages').update({body:v.slice(0,MAX_LEN)}).eq('id',id).then(function(r){if(r.error)throw r.error;return openThread(t.id);}).catch(function(e){err='Could not edit: '+(e.message||e);drawThread(t);});};
+      var dm=el.querySelector('[data-delm]');if(dm)dm.onclick=function(){if(!confirm('Delete this message?'))return;
+        sb.from('messages').delete().eq('id',id).then(function(r){if(r.error)throw r.error;return openThread(t.id);}).catch(function(e){err='Could not delete: '+(e.message||e);drawThread(t);});};});}
+  // ---- a new conversation
+  $('mbNew').onclick=function(){draft={kind:'private',to:[],title:'',body:''};cur='new';drawList();drawNew();};
+  function drawNew(){var box=$('mbMain'),d=draft,people=Object.keys(dir).filter(function(id){return id!==user.id;}).sort(function(a,b){return dir[a].localeCompare(dir[b]);});
+    $('mb').classList.add('reading');try{history.replaceState(null,'',location.pathname);}catch(e){}
+    var h='<div class="mb-bar"><button class="mb-btn" type="button" data-back>← All conversations</button></div><div class="mb-head"><h2>New message</h2></div>'+
+      '<label>Kind<select id="mbKind"><option value="private"'+(d.kind==='private'?' selected':'')+'>Private: to one person</option><option value="group"'+(d.kind==='group'?' selected':'')+'>Group: to people you choose</option><option value="public"'+(d.kind==='public'?' selected':'')+'>Public: everyone with a login</option></select></label>';
+    if(d.kind==='private')h+='<label>To<select id="mbTo"><option value="">Choose…</option>'+people.map(function(id){return '<option value="'+esc(id)+'"'+(d.to[0]===id?' selected':'')+'>'+esc(dir[id])+'</option>';}).join('')+'</select></label>';
+    if(d.kind==='group')h+='<label>To</label><div class="mb-people">'+people.map(function(id){return '<label><input type="checkbox" value="'+esc(id)+'"'+(d.to.indexOf(id)>=0?' checked':'')+'> '+esc(dir[id])+'</label>';}).join('')+'</div>';
+    if(d.kind!=='private')h+='<label>Title<input type="text" id="mbTitle" maxlength="120" value="'+esc(d.title)+'"></label>';
+    h+='<label>Message<textarea id="mbBody" maxlength="'+MAX_LEN+'">'+esc(d.body)+'</textarea></label><div class="mb-bar" style="margin-top:8px"><button class="mb-btn pri" type="button" id="mbStart">Send</button>'+(err?'<span class="mb-err">'+esc(err)+'</span>':'')+'</div>'+
+      '<p class="mb-note">A private message to someone you already have a private conversation with is added to it.</p>';
+    box.innerHTML=h;
+    box.querySelector('[data-back]').onclick=function(){if(d.body&&!confirm('Discard this message?'))return;cur=null;draft=null;err='';drawList();drawEmpty();};
+    box.querySelector('#mbKind').onchange=function(e){d.kind=e.target.value;if(d.kind==='private')d.to=d.to.slice(0,1);drawNew();};
+    var to=box.querySelector('#mbTo');if(to)to.onchange=function(){d.to=to.value?[to.value]:[];};
+    box.querySelectorAll('.mb-people input').forEach(function(c){c.onchange=function(){d.to=[].slice.call(box.querySelectorAll('.mb-people input:checked')).map(function(x){return x.value;});};});
+    var ti=box.querySelector('#mbTitle');if(ti)ti.oninput=function(){d.title=ti.value;};
+    box.querySelector('#mbBody').oninput=function(e){d.body=e.target.value;};
+    // Send: start_thread(kind, title, members, first message) does it all in one step and returns the conversation.
+    box.querySelector('#mbStart').onclick=function(){if(!d.body.trim()){err='Write a message first.';drawNew();return;}
+      sb.rpc('start_thread',{p_kind:d.kind,p_title:d.title,p_members:d.to,p_body:d.body.slice(0,MAX_LEN)}).then(function(r){if(r.error)throw r.error;var id=r.data;draft=null;err='';cur=id;return refresh().then(function(){return openThread(id);});})
+        .catch(function(e){err=e.message||String(e);drawNew();});};}
+  // keep up to date while the page is visible; at once when it comes back into view (visibilitychange, MDN).
+  setInterval(function(){if(user&&!document.hidden)refresh().catch(function(){});},POLL_MS);
+  document.addEventListener('visibilitychange',function(){if(user&&!document.hidden)refresh().catch(function(){});});
+  window.addEventListener('hashchange',function(){if(user)route();});
+  // reload when the signed-in account changes (the login repaints often).
+  // (the login script may have announced itself before this page started listening, so load once now as well.)
+  var seen=(A.user()&&A.user().id)||'';document.addEventListener('otw-auth',function(e){var u=e.detail&&e.detail.user,id=u?u.id:'';if(id===seen)return;seen=id;cur=null;msgs=[];load();});
+  load();
+});
+</script>

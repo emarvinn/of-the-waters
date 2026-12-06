@@ -1,0 +1,97 @@
+---
+layout: default
+title: Inbox
+---
+<!-- Inbox: the site manager's view of everything sent to them: feedback from the Feedback button (table feedback) and map
+     change requests from "Submit to the GM" (table proposals). Each can be marked and answered; the sender sees the reply
+     under their Feedback button. Only the owner account (Supabase table owner) gets any rows; the page itself is public but
+     empty for everyone else. Applying a map change still happens in the vault starmap (Website: queue and publish).
+     Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<style>
+.ib-tabs{display:flex;gap:4px;margin:16px 0 8px;border-bottom:1px solid var(--rule-hi)}
+.ib-tabs button{all:unset;cursor:pointer;padding:9px 12px;font:600 12px/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
+.ib-tabs button[aria-selected=true]{color:var(--warm);border-bottom-color:var(--warm)}
+.ib-tabs .n[hidden]{display:none}
+.ib-tabs .n{display:inline-block;min-width:16px;padding:2px 5px;margin-left:6px;border-radius:9px;background:var(--warm);color:#111;font-size:10px;text-align:center}
+.ib-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.ib-bar select,.ib-item select,.ib-item textarea{background:transparent;color:inherit;border:1px solid var(--rule-hi);border-radius:5px;padding:6px 8px;font:inherit}
+.ib-item{border:1px solid var(--rule-hi);border-radius:8px;background:var(--panel);padding:14px 16px;margin-top:10px}
+.ib-item.new{border-left:3px solid var(--warm)}
+.ib-meta{font:500 11px/1.5 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--dim);display:flex;flex-wrap:wrap;gap:4px 12px}
+.ib-body{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.ib-item textarea{display:block;width:100%;box-sizing:border-box;min-height:70px;margin-top:6px}
+.ib-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.ib-btn{font:600 11px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:8px 11px;border-radius:5px;border:1px solid var(--rule-hi);background:transparent;color:inherit;cursor:pointer;text-decoration:none}
+.ib-btn.pri{background:var(--warm);border-color:var(--warm);color:#111}
+.ib-ok{color:#9be29b}.ib-err{color:#ff8f7a}
+.ib-note{color:var(--dim)}
+</style>
+<div class="eyebrow">Site manager</div>
+<h1>Inbox</h1>
+<p class="ib-note" id="ibState">Checking your login…</p>
+<div id="ibWrap" hidden>
+  <nav class="ib-tabs" aria-label="Inbox sections"><button type="button" data-go="fb" aria-selected="true">Feedback<span class="n" id="ibNfb" hidden></span></button><button type="button" data-go="pr" aria-selected="false">Map change requests<span class="n" id="ibNpr" hidden></span></button></nav>
+  <div class="ib-bar"><label>Show <select id="ibShow"></select></label><span class="ib-note" id="ibCount"></span></div>
+  <div id="ibList"></div>
+</div>
+<script>
+// waits for the site login (assets/auth.js loads after the page content; DOMContentLoaded, MDN).
+document.addEventListener('DOMContentLoaded',function(){
+  var A=window.OTWAuth,sb=null,user=null,tab='fb',fb=[],pr=[],msgs={};
+  // the statuses each kind can have (the database checks the same lists) and the default filter ("open" = not finished).
+  var FB_ST=['new','seen','planned','done','declined'],PR_ST=['pending','reviewed','dismissed'];
+  var KIND={suggestion:'Design suggestion',request:'Feature request',problem:'Something is broken',other:'Other'};
+  var $=function(id){return document.getElementById(id);};
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // who(): a sender's name: their username for a login (the email's first part, _GM shown as such), else "visitor".
+  function uname(e){return String(e||'').split('@')[0].replace(/_gm$/i,'_GM');}
+  // load(): who is signed in, whether they are the owner (their own owner row), then both lists, newest first.
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user){$('ibState').innerHTML='This page is for the site manager. <a href="#" id="ibLogin">Log in</a>.';$('ibWrap').hidden=true;$('ibLogin').onclick=function(e){e.preventDefault();A.open();};return;}
+      return sb.from('owner').select('user_id').then(function(o){
+        if(!(o.data&&o.data.length)){$('ibState').textContent='Signed in as '+uname(user.email)+'. This page is only for the site manager\'s account.';$('ibWrap').hidden=true;return;}
+        return Promise.all([sb.from('feedback').select('*').order('created_at',{ascending:false}).limit(500),
+          sb.from('proposals').select('id,author,author_email,author_name,created_at,map,status,reviewed_at,response,responded_at').order('created_at',{ascending:false}).limit(200)]).then(function(x){
+          if(x[0].error)throw x[0].error;if(x[1].error)throw x[1].error;fb=x[0].data||[];pr=x[1].data||[];
+          $('ibState').textContent='Signed in as '+uname(user.email)+'. Replies show to logged-in senders under their Feedback button; visitors only see a reply if you contact them.';$('ibWrap').hidden=false;draw();});});})
+    .catch(function(e){$('ibState').textContent='Could not load the inbox ('+(e.message||e)+'). If the database setup is older than this page, rerun supabase/setup.sql.';});}
+  // tabs and the status filter.
+  document.querySelectorAll('.ib-tabs button').forEach(function(b){b.onclick=function(){tab=b.dataset.go;document.querySelectorAll('.ib-tabs button').forEach(function(x){x.setAttribute('aria-selected',x===b?'true':'false');});fillShow();draw();};});
+  function fillShow(){var l=tab==='fb'?FB_ST:PR_ST;$('ibShow').innerHTML='<option value="open">Open</option><option value="all">All</option>'+l.map(function(s){return '<option value="'+s+'">'+s.charAt(0).toUpperCase()+s.slice(1)+'</option>';}).join('');}
+  fillShow();$('ibShow').onchange=draw;
+  // open(item): not yet finished (feedback: new, seen or planned; requests: pending).
+  function isOpen(it){return tab==='fb'?['new','seen','planned'].indexOf(it.status)>=0:it.status==='pending';}
+  // draw(): the current tab's items with their controls; the counts of new items on the tabs.
+  function draw(){var nf=fb.filter(function(f){return f.status==='new';}).length,np=pr.filter(function(p){return p.status==='pending';}).length;
+    $('ibNfb').hidden=!nf;$('ibNfb').textContent=nf;$('ibNpr').hidden=!np;$('ibNpr').textContent=np;
+    var show=$('ibShow').value||'open',all=tab==='fb'?fb:pr,list=all.filter(function(it){return show==='all'||(show==='open'?isOpen(it):it.status===show);});
+    $('ibCount').textContent=list.length+' of '+all.length;
+    $('ibList').innerHTML=list.map(function(it){var m=msgs[tab+it.id]||{};
+      if(tab==='fb')return '<article class="ib-item'+(it.status==='new'?' new':'')+'" data-id="'+it.id+'"><div class="ib-meta"><span>'+esc(new Date(it.created_at).toLocaleString())+'</span><span>'+esc(KIND[it.kind]||it.kind)+'</span>'+
+          '<span>'+(it.author?'from <b>'+esc(it.author_name||'a login')+'</b>':'from a visitor'+(it.author_name?' ('+esc(it.author_name)+')':''))+'</span>'+(it.contact?'<span>contact: '+esc(it.contact)+'</span>':'')+
+          (it.page?'<a href="'+esc('..'+it.page)+'">'+esc(it.page)+'</a>':'')+'</div><div class="ib-body">'+esc(it.body)+'</div>'+controls(it,FB_ST,m)+'</article>';
+      return '<article class="ib-item'+(it.status==='pending'?' new':'')+'" data-id="'+it.id+'"><div class="ib-meta"><span>'+esc(new Date(it.created_at).toLocaleString())+'</span><span>Map: '+esc(it.map)+'</span>'+
+        '<span>from <b>'+esc(it.author_name||uname(it.author_email)||'a login')+'</b>'+(it.author_email?' ('+esc(uname(it.author_email))+')':'')+'</span></div>'+
+        '<p class="ib-note">To see the changes on the map and apply them, open the vault starmap → <b>Website: queue and publish</b> → Review.</p>'+controls(it,PR_ST,m)+'</article>';}).join('')||'<p class="ib-note">Nothing here.</p>';
+    // wiring: Save (status + reply), Delete, Message (opens a private message to a logged-in sender).
+    $('ibList').querySelectorAll('.ib-item').forEach(function(el){var id=+el.dataset.id,it=all.filter(function(x){return x.id===id;})[0];
+      el.querySelector('[data-save]').onclick=function(){saveItem(it,el);};
+      el.querySelector('[data-del]').onclick=function(){if(!confirm('Delete this for good?'))return;sb.from(tab==='fb'?'feedback':'proposals').delete().eq('id',id).then(function(r){if(r.error)throw r.error;
+        if(tab==='fb')fb=fb.filter(function(x){return x.id!==id;});else pr=pr.filter(function(x){return x.id!==id;});draw();}).catch(function(e){msgs[tab+id]={t:'Could not delete: '+(e.message||e)};draw();});};});}
+  function controls(it,list,m){return '<div class="ib-acts"><label>Status <select data-st>'+list.map(function(s){return '<option'+(s===it.status?' selected':'')+'>'+s+'</option>';}).join('')+'</select></label>'+
+      (it.author?'<a class="ib-btn" href="../messages/#to='+encodeURIComponent(it.author)+'">Message them</a>':'')+'<span style="flex:1"></span><button class="ib-btn" type="button" data-del>Delete</button></div>'+
+    '<label class="ib-note">Reply (the sender sees it under their Feedback button)<textarea data-re maxlength="4000">'+esc(it.response||'')+'</textarea></label>'+
+    '<div class="ib-acts"><button class="ib-btn pri" type="button" data-save>Save</button>'+(it.responded_at?'<span class="ib-note">replied '+esc(new Date(it.responded_at).toLocaleString())+'</span>':'')+(m.t?'<span class="'+(m.ok?'ib-ok':'ib-err')+'">'+esc(m.t)+'</span>':'')+'</div>';}
+  // saveItem(): status and reply (supabase-js update ... select); a changed reply stamps responded_at; a request marked
+  // reviewed or dismissed stamps reviewed_at, as the vault's queue does.
+  function saveItem(it,el){var st=el.querySelector('[data-st]').value,re=el.querySelector('[data-re]').value.trim(),ch={status:st};
+    if(re!==(it.response||'')){ch.response=re||null;ch.responded_at=re?new Date().toISOString():null;}
+    if(tab==='pr'&&st!=='pending'&&!it.reviewed_at)ch.reviewed_at=new Date().toISOString();
+    sb.from(tab==='fb'?'feedback':'proposals').update(ch).eq('id',it.id).select('id').then(function(r){if(r.error)throw r.error;if(!r.data||!r.data.length)throw new Error('not saved (only the site manager can change these)');
+      Object.keys(ch).forEach(function(k){it[k]=ch[k];});msgs[tab+it.id]={t:'Saved.',ok:true};draw();}).catch(function(e){msgs[tab+it.id]={t:'Could not save: '+(e.message||e)};draw();});}
+  // reload only when the signed-in account changes (the login repaints often; a reload would clear a reply being typed).
+  // (the login script may have announced itself before this page started listening, so load once now as well.)
+  var seen=(A.user()&&A.user().id)||'';document.addEventListener('otw-auth',function(e){var u=e.detail&&e.detail.user;var id=u?u.id:'';if(id===seen)return;seen=id;load();});
+  load();
+});
+</script>

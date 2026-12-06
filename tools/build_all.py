@@ -152,7 +152,9 @@ def build_site(repo):
     write(p, three_files(fonts_files(h, repo, '../'), repo, '../'))
     # the crew link (window.OTWCrew: crew tokens linked to the Crew page's sheets, ship schematics) for the website only;
     # without it the hex map behaves as before. Added by the Web app development chat, 2026-12-06: keep it when rebuilding.
-    write(os.path.join(repo, 'starmap', 'hex.html'), page(fonts_files(src(SRC['hex']), repo, '../')).replace('</head>', '<script src="../assets/crewlink.js"></script>\n</head>', 1))
+    write(os.path.join(repo, 'starmap', 'hex.html'), page(fonts_files(src(SRC['hex']), repo, '../')).replace('</head>', '<script src="../assets/crewlink.js"></script>\n</head>', 1)
+          # the site-wide Feedback button (assets/feedback.js), website build only; Web app development chat, 2026-12-06.
+          .replace('</body>', '<script src="../assets/feedback.js" data-pos="left"></script>\n</body>', 1))
     for sub in ('world-classes', 'chronology'):
         p = os.path.join(repo, sub, 'index.html'); write(p, fonts_files(read(p), repo, '../'))
     print('site', repo)
