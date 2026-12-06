@@ -47,7 +47,15 @@
   // refreshUser(): asks Supabase who is signed in (supabase-js auth.getSession); if someone is, checks the GM role (switching view if it changed) and loads their submissions.
   function refreshUser(){return load().then(function(c){return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
       if(!user){if(OTW.gm)OTW.setGM(false);return null;}
-      return sb.from('gm').select('user_id').then(function(g){gm=!!(g.data&&g.data.length);OTW.setGM(gm);return loadSubs();});}).then(paint);}
+      // a GM account (its own row in the gm table): already in GM view, nothing to do; otherwise take the one-person lock first (claim_gm_lock).
+      return sb.from('gm').select('user_id').then(function(g){gm=!!(g.data&&g.data.length);
+        if(!gm){OTW.setGM(false);return loadSubs();}
+        if(OTW.gm)return loadSubs();
+        return sb.rpc('claim_gm_lock').then(function(r){
+          // refused (someone else is on this GM account): sign this browser out and say why.
+          if(r.error||!r.data||!r.data.ok){var m=OTW.lockMsg(r.data);return sb.auth.signOut({scope:'local'}).then(function(){user=null;gm=false;msg=m;msgOk=false;});}
+          // lock taken: switch to the GM view (reloads).
+          OTW.setGM(true);});});}).then(paint);}
   // loadSubs(): the player's last 10 submissions with their status; the database rules only ever return the player's own (supabase-js select/order/limit).
   function loadSubs(){return sb.from('proposals').select('id,created_at,status').order('created_at',{ascending:false}).limit(10).then(function(r){subs=r.error?[]:r.data;});}
   // paint(): updates the toolbar button's label to match the state (signed out / signed in, and whether there are unsent changes).
@@ -74,12 +82,12 @@
   // draw(): fills the dialog for the current state.
   function draw(){var h='';
     // signed out: the login form.
-    if(!user){h='<h2 id="otwT">Log in</h2><p>Accounts are made by the site\'s GM. Players can send their changes to the map for approval; GM logins also see the GM view. Without an account you can still change your own copy of the map in this browser.</p>'+
-      '<label>Email<input id="otwEm" type="email" autocomplete="username"></label><label>Password<input id="otwPw" type="password" autocomplete="current-password"></label>'+
+    if(!user){h='<h2 id="otwT">Log in</h2><p>Accounts are made by the site manager. Log in with your player username to send map changes for approval, or with a GM username (ending in _GM) to run a session; only one person can be on a GM account at a time. Without an account you can still change your own copy of the map in this browser.</p>'+
+      '<label>Username<input id="otwEm" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="e.g. alex or alex_GM"></label><label>Password<input id="otwPw" type="password" autocomplete="current-password"></label>'+
       '<div class="row"><button class="btn pri" type="button" id="otwGo">Log in</button><span class="sp"></span><button class="btn" type="button" data-x>Close</button></div>';}
     // signed in: who, what can be sent, past submissions, password change, log out.
     else{var ch=OTW.changed(),nm='';try{nm=localStorage.getItem('otw-name')||'';}catch(e){}
-      h='<h2 id="otwT">'+(gm?'GM account':'Player account')+'</h2><p>Signed in as <b>'+esc(user.email)+'</b>'+(OTW.gm?', in GM view: GM-only notes are shown, and your changes here are kept apart from the player view.':'.')+'</p>'+(OTW.gm&&OTW.note()?'<p class="err">'+esc(OTW.note())+'</p>':'');
+      h='<h2 id="otwT">'+(gm?'GM account':'Player account')+'</h2><p>Signed in as <b>'+esc(OTW.username(user.email))+'</b>'+(OTW.gm?', in GM view: GM-only notes are shown, and your changes here are kept apart from the player view.':'.')+'</p>'+(OTW.gm&&OTW.note()?'<p class="err">'+esc(OTW.note())+'</p>':'');
       // with changes: the name box and the Submit button.
       if(ch)h+='<h3>Your changes</h3><ul>'+count()+'</ul><label>Your name (or character)<input id="otwNm" value="'+esc(nm)+'" placeholder="So the GM knows who it is from"></label><div class="row"><button class="btn pri" type="button" id="otwSend">Submit to the GM</button></div>';
       // without changes: a hint.
@@ -105,8 +113,8 @@
     inner.querySelectorAll('[data-x]').forEach(function(b){b.onclick=function(){box.hidden=true;msg='';};});
     var go=inner.querySelector('#otwGo');
     // Log in: supabase-js auth.signInWithPassword with the typed email and password.
-    if(go)go.onclick=function(){go.disabled=true;say('Logging in…',true);load().then(function(c){return c.auth.signInWithPassword({email:inner.querySelector('#otwEm').value.trim(),password:inner.querySelector('#otwPw').value});})
-      .then(function(r){if(r.error)throw r.error;msg='';return refreshUser();}).catch(function(e){say(/invalid/i.test(e.message||'')?'That email and password don’t match an account. Check them, or ask the GM.':(e.message||'Log in failed.'));});};
+    if(go)go.onclick=function(){go.disabled=true;say('Logging in…',true);load().then(function(c){return c.auth.signInWithPassword({email:OTW.email(inner.querySelector('#otwEm').value),password:inner.querySelector('#otwPw').value});})
+      .then(function(r){if(r.error)throw r.error;msg='';return refreshUser();}).catch(function(e){say(/invalid/i.test(e.message||'')?'That username and password don’t match an account. Check them, or ask the site manager.':(e.message||'Log in failed.'));});};
     var send=inner.querySelector('#otwSend');
     // Submit: packages this browser's changes with OTW.submission() (shim.js) and inserts them into the proposals table (supabase-js insert).
     if(send)send.onclick=function(){var nm=inner.querySelector('#otwNm').value.trim();try{localStorage.setItem('otw-name',nm);}catch(e){}
@@ -120,7 +128,8 @@
       sb.auth.updateUser({password:v}).then(function(r){if(r.error)throw r.error;say('Password changed.',true);}).catch(function(e){say(e.message||'Could not change the password.');});};
     var out=inner.querySelector('#otwOut');
     // Log out: supabase-js auth.signOut clears the session from this browser.
-    if(out)out.onclick=function(){sb.auth.signOut().then(function(){user=null;gm=false;subs=[];OTW.setGM(false);say('Logged out.',true);paint();});};
+    // (a GM account frees its one-person lock first, so the next person can log in at once.)
+    if(out)out.onclick=function(){(OTW.gm?OTW.release():Promise.resolve()).then(function(){return sb.auth.signOut({scope:'local'});}).then(function(){user=null;gm=false;subs=[];OTW.setGM(false);say('Logged out.',true);paint();});};
   }
   // the toolbar button opens the dialog and refreshes the account state.
   btn.onclick=function(){box.hidden=false;msg='';draw();if(user||sb)refreshUser().catch(function(e){say(e.message);});};
@@ -128,6 +137,8 @@
   box.addEventListener('keydown',function(e){if(e.key==='Escape')box.hidden=true;});
   // Reset: confirm() shows a yes/no box (MDN); on yes, OTW.reset() (shim.js) clears this browser's changes and reloads the GM's map.
   reset.onclick=function(){if(confirm("Reset the map to the GM's version? Everything you changed in this browser will be lost."))OTW.reset();};
+  // a message left by the data layer before a reload (e.g. a GM account in use elsewhere): show it in the dialog (MDN: sessionStorage).
+  try{var fl=sessionStorage.getItem('otw-flash');if(fl){sessionStorage.removeItem('otw-flash');box.hidden=false;msg=fl;msgOk=false;setTimeout(draw,0);}}catch(e){}
   // on page load: if this browser holds a saved login, load the library and restore it; otherwise stay signed out without loading anything.
   var saved=false;try{saved=!!localStorage.getItem(AUTH_KEY);}catch(e){}
   if(saved)refreshUser().catch(function(){paint();});

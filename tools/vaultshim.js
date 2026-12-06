@@ -141,11 +141,13 @@ window.OFFLINE_EDITION=true;
     // review(): opens the starmap's "Player changes" panel and feeds it the submission, as if its code had been pasted (the panel reads JSON too).
     function review(p){var b=document.getElementById('bReview');if(!b){qmsg='This page has no Player changes panel (open the starmap, index.html).';draw();return;}
       qbox.hidden=true;b.click();setTimeout(function(){var t=document.getElementById('rvIn'),go=document.getElementById('rvRead');if(t&&go){t.value=JSON.stringify(p);go.click();}},50);}
+    // loginEmail(username): logins are usernames; the account's email is <username>@players.mothership.eliasmarvinney.com (as on the website). A full email is used as typed.
+    function loginEmail(u){u=String(u||'').trim();return u.indexOf('@')>=0?u:u.toLowerCase()+'@players.mothership.eliasmarvinney.com';}
     // n(): how many changes a submission holds.
     function n(p){return p&&Array.isArray(p.changes)?p.changes.length:0;}
     // draw(): fills the dialog: login form, not-GM notice, or the queue.
     function draw(){var h='<div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">Website</b><span style="flex:1"></span><button type="button" data-q="x">Close</button></div>';
-      if(!gmUser)h+='<p>Sign in with your site manager account (the one listed in the owner table).</p><label>Email <input id="qEm" type="email" autocomplete="username"></label><label>Password <input id="qPw" type="password" autocomplete="current-password"></label><div><button type="button" data-q="in">Sign in</button></div>';
+      if(!gmUser)h+='<p>Sign in with your site manager account (your _GM username, listed in the owner table). This doesn\'t take the GM account\'s one-person lock, so it works while you\'re also on the website.</p><label>Username <input id="qEm" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="yourname_GM"></label><label>Password <input id="qPw" type="password" autocomplete="current-password"></label><div><button type="button" data-q="in">Sign in</button></div>';
       else if(!isGM)h+='<p>Signed in as '+esc(gmUser.email)+', but that account is not the site manager. Add it to the owner table (supabase/README.md).</p><div><button type="button" data-q="out">Sign out</button></div>';
       else{h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" data-q="pub">Publish GM view</button><span class="m">Sends this page\'s full map'+(MAT==='starmap'?' and the GM documents (data/gm-docs)':'')+' to GM logins on the website.</span></div>';
         h+='<p>Signed in as '+esc(gmUser.email)+'. '+(rows.length?rows.length+' waiting, oldest first. Review opens it in Player changes; nothing changes on your map until you apply there.':'Nothing waiting.')+'</p>';
@@ -159,7 +161,7 @@ window.OFFLINE_EDITION=true;
       // wiring each button by its data-q action (MDN: HTMLElement.dataset).
       qbox.querySelectorAll('[data-q]').forEach(function(b){b.onclick=function(){var a=b.dataset.q,id=+b.dataset.id,row=rows.filter(function(r){return r.id===id;})[0];qmsg='';
         var job=a==='x'?(qbox.hidden=true,null)
-          :a==='in'?sb.auth.signInWithPassword({email:qbox.querySelector('#qEm').value.trim(),password:qbox.querySelector('#qPw').value}).then(function(r){if(r.error)throw r.error;return who();})
+          :a==='in'?sb.auth.signInWithPassword({email:loginEmail(qbox.querySelector('#qEm').value),password:qbox.querySelector('#qPw').value}).then(function(r){if(r.error)throw r.error;return who();})
           :a==='out'?sb.auth.signOut().then(function(){gmUser=null;isGM=false;rows=[];})
           :a==='re'?pending()
           :a==='pub'?publish()

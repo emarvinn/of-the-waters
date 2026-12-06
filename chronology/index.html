@@ -12,6 +12,8 @@
   var SB_URL='https://vgkgehmgazgiiqeahnxl.supabase.co', SB_KEY='sb_publishable_OjBb_TA0FqV4PYeMVj1Mvw_r17LEibj';
   // localStorage keys: the login session (kept by supabase-js) and the cached "this login is a GM" flag that picks the view before the page starts.
   var AUTH_KEY='otw-auth', ROLE_KEY='otw-role';
+  // the address part of every login's email (a sub-domain of the site's domain that receives no mail; parameter register).
+  var LOGIN_DOMAIN='players.mothership.eliasmarvinney.com';
   // GM view only when this browser holds both a session and the GM flag (MDN: Storage.getItem); try/catch because storage can be blocked.
   var GM=false; try{GM=localStorage.getItem(ROLE_KEY)==='gm'&&!!localStorage.getItem(AUTH_KEY);}catch(e){}
   // window.PLAYER_EDITION tells the map's own code to hide GM-only parts; GM_VIEW tells the player controls which view this is.
@@ -47,7 +49,13 @@
       return c.auth.getSession().then(function(r){
         // no session: the login has ended, so drop the GM flag and reload in player view.
         if(!r.data||!r.data.session)throw {drop:true};
-        // gm_material rows for this map, all parts in order (supabase-js select/eq/order); the rules return them only to GM logins.
+        // take (or keep) this GM account's one-person lock (claim_gm_lock in setup.sql; supabase-js rpc); refused if someone else is on it.
+        return c.rpc('claim_gm_lock');
+      }).then(function(r){
+        // refused: say why after the reload, sign this browser out, and drop to the visitor view.
+        if(r.error||!r.data||!r.data.ok)throw {drop:true,signout:true,msg:lockMsg(r.data)};
+        // holding the lock: keep it alive (heartbeat below), then fetch gm_material rows for this map, all parts in order (supabase-js select/eq/order).
+        beat(c);
         return c.from('gm_material').select('part,data,updated_at').eq('key',MAT).order('part');});
     }).then(function(r){
       // an error from the database (e.g. no longer a GM): drop the flag and reload in player view.
@@ -59,10 +67,21 @@
       // the GM material replaces the player snapshot as the base; its date is the newest part's.
       base=m;baseMade=r.data.reduce(function(a,x){return x.updated_at>a?x.updated_at:a;},'');
     }).catch(function(e){
-      // on a dropped login: remove the GM flag and reload once in player view (MDN: Location.reload); the promise never settles, so nothing renders twice.
-      if(e&&e.drop){try{localStorage.removeItem(ROLE_KEY);}catch(x){}location.reload();return new Promise(function(){});}
+      // on a dropped login: remove the GM flag (and, if asked, sign this browser out), leave a message for after the reload, and reload once (MDN: Location.reload);
+      // the promise never settles, so nothing renders twice.
+      if(e&&e.drop){try{localStorage.removeItem(ROLE_KEY);if(e.msg)sessionStorage.setItem('otw-flash',e.msg);}catch(x){}
+        var go=function(){location.reload();};if(e.signout)supabase().then(function(c){return c.auth.signOut({scope:'local'});}).then(go,go);else go();return new Promise(function(){});}
       // offline or another problem: keep GM view on the player snapshot and say why.
       note='Could not fetch the GM material ('+(e&&e.message||'error')+'); showing the player map.';});
+  // lockMsg(answer): the message for a refused GM lock (claim_gm_lock's JSON answer).
+  function lockMsg(a){if(a&&a.reason==='in_use'){var s=Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000));
+      return 'This GM account is in use on another device (active '+(s<60?s+' seconds':Math.round(s/60)+' minutes')+' ago). Only one person can use a GM account at a time. Try again once they log out, or 2 minutes after their page closes.';}
+    return 'This account no longer has GM access.';}
+  // beat(c): every 30 seconds (setInterval, MDN) tells the database this GM session is still here (gm_heartbeat); if the lock was lost, ends the GM view.
+  var HEARTBEAT_MS=30000, beatT=0;
+  function beat(c){clearInterval(beatT);beatT=setInterval(function(){c.rpc('gm_heartbeat').then(function(r){if(r.data!==true&&!r.error){clearInterval(beatT);
+      try{localStorage.removeItem(ROLE_KEY);sessionStorage.setItem('otw-flash','Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.');}catch(x){}
+      c.auth.signOut({scope:'local'}).then(function(){location.reload();},function(){location.reload();});}});},HEARTBEAT_MS);}
   // clone() deep-copies a document so callers can't change the stored one (JSON round trip).
   function clone(x){return x==null?x:JSON.parse(JSON.stringify(x));}
   // docs(col): the collection as the map should see it: base documents with this browser's changes on top (Map, MDN).
@@ -106,7 +125,13 @@
     // supabase(): the shared login client; gm/ready/note: which view, when the base is loaded, and any message about it.
     supabase:supabase, gm:GM, ready:ready, note:function(){return note;},
     // setGM(on): records whether this login is a GM and reloads into the matching view if it changed.
-    setGM:function(on){try{if(on)localStorage.setItem(ROLE_KEY,'gm');else localStorage.removeItem(ROLE_KEY);}catch(e){}if(!!on!==GM)location.reload();}};
+    setGM:function(on){try{if(on)localStorage.setItem(ROLE_KEY,'gm');else localStorage.removeItem(ROLE_KEY);}catch(e){}if(!!on!==GM)location.reload();},
+    // lockMsg: shared with the player controls; release(): frees the GM lock before logging out (release_gm_lock).
+    lockMsg:lockMsg, release:function(){clearInterval(beatT);return supabase().then(function(c){return c.rpc('release_gm_lock');}).catch(function(){});},
+    // email(username): logins are usernames; each account's email is <username>@LOGIN_DOMAIN (nothing is ever sent there). A full email is used as typed.
+    email:function(u){u=String(u||'').trim();return u.indexOf('@')>=0?u:u.toLowerCase()+'@'+LOGIN_DOMAIN;},
+    // username(email): the reverse, for display.
+    username:function(e){e=String(e||'');return e.toLowerCase().endsWith('@'+LOGIN_DOMAIN)?e.slice(0,-LOGIN_DOMAIN.length-1):e;}};
 })();
 </script>
 <title>Jump Era Chronology</title>

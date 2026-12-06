@@ -53,18 +53,27 @@ title: GM resources
   sb.auth.getSession().then(function(r){var s=r.data&&r.data.session;
     // not signed in: point to the login on the starmap.
     if(!s){st.innerHTML='This page is for GM logins. <a href="../starmap/">Log in on the starmap</a> (the Log in button), then come back.';return;}
+    // the username for display: the part before @players.mothership.eliasmarvinney.com (login domain; parameter register).
+    var who=s.user.email.replace(/@players\.mothership\.eliasmarvinney\.com$/i,'');
     return sb.from('gm').select('user_id').then(function(g){
       // signed in but not a GM.
-      if(!g.data||!g.data.length){st.textContent='Signed in as '+s.user.email+'. This page is for GM logins; ask the site’s GM if you are running a session.';return;}
+      if(!g.data||!g.data.length){st.textContent='Signed in as '+who+'. This page is for GM accounts (usernames ending in _GM).';return;}
+      // take (or keep) the GM account's one-person lock (claim_gm_lock in supabase/setup.sql); the documents are only readable while holding it.
+      return sb.rpc('claim_gm_lock').then(function(l){
+        if(l.error||!l.data||!l.data.ok){var a=l.data||{},sec=a.heartbeat?Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000)):0;
+          st.textContent=a.reason==='in_use'?'This GM account is in use on another device (active '+(sec<60?sec+' seconds':Math.round(sec/60)+' minutes')+' ago). Only one person can use a GM account at a time; try again once they log out, or 2 minutes after their page closes.':'This account no longer has GM access.';
+          return sb.auth.signOut({scope:'local'});}
+        // keep the lock alive every 30 seconds (gm_heartbeat); if it is lost, hide the documents and say so.
+        var hb=setInterval(function(){sb.rpc('gm_heartbeat').then(function(h){if(h.data!==true&&!h.error){clearInterval(hb);wrap.hidden=true;view.innerHTML='';st.textContent='Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.';}});},30000);
       return sb.from('gm_material').select('part,data,updated_at').eq('key','docs').order('part').then(function(r){
         if(r.error)throw r.error;
         // merge the parts' documents (Object.assign, MDN).
         r.data.forEach(function(row){Object.assign(docs,(row.data&&row.data.docs)||{});});
         var names=Object.keys(docs);
         // nothing published yet.
-        if(!names.length){st.textContent='Signed in as '+s.user.email+' (GM). No GM documents have been published yet.';return;}
+        if(!names.length){st.textContent='Signed in as '+who+' (GM). No GM documents have been published yet.';return;}
         // the list of documents, then the first one (or the one named in the address).
-        st.textContent='Signed in as '+s.user.email+' (GM). Last published '+new Date(r.data[r.data.length-1].updated_at).toLocaleString()+'.';
+        st.textContent='Signed in as '+who+' (GM). Last published '+new Date(r.data[r.data.length-1].updated_at).toLocaleString()+'.';
         // index the file names for links, sort by folder then title, and list them under a heading per top-level folder (with a filter box).
         names.forEach(function(n){byBase[n.split('/').pop().replace(/\.md$/i,'').toLowerCase()]=n;});
         names.sort(function(a,b){var fa=a.split('/').slice(0,-1).join('/'),fb=b.split('/').slice(0,-1).join('/');return fa===fb?docs[a].title.localeCompare(docs[b].title):fa.localeCompare(fb);});
@@ -78,7 +87,7 @@ title: GM resources
         // links inside documents (#path) open that document (hashchange event, MDN).
         window.addEventListener('hashchange',function(){var k=decodeURIComponent(location.hash.slice(1));if(docs[k])show(k);});
         list.querySelectorAll('button').forEach(function(b){b.onclick=function(){show(b.dataset.n);};});
-        wrap.hidden=false;var h=decodeURIComponent(location.hash.slice(1));show(docs[h]?h:names[0]);});});
+        wrap.hidden=false;var h=decodeURIComponent(location.hash.slice(1));show(docs[h]?h:names[0]);});});});
   }).catch(function(e){st.textContent='Could not load the GM documents ('+(e.message||e)+').';});
 })();
 </script>

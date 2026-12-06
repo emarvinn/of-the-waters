@@ -124,13 +124,97 @@ create policy "proposals: GM deletes" on public.proposals for delete to authenti
 -- an index on status and date keeps the GM's "pending, newest first" list quick (CREATE INDEX docs).
 create index if not exists proposals_status_created on public.proposals (status, created_at desc);
 
--- ---------------------------------------------------------------- roles (run these lines on their own, with real emails)
--- You, the site manager: owner and GM. insert ... select copies the login id; on conflict do nothing makes it safe to repeat.
--- insert into public.owner (user_id) select id from auth.users where email = 'YOUR-EMAIL-HERE' on conflict do nothing;
--- insert into public.gm (user_id) select id from auth.users where email = 'YOUR-EMAIL-HERE' on conflict do nothing;
--- A guest GM (an existing player login): gets the GM view.
--- insert into public.gm (user_id) select id from auth.users where email = 'PLAYER-EMAIL' on conflict do nothing;
--- Take the GM view away again:
--- delete from public.gm where user_id = (select id from auth.users where email = 'PLAYER-EMAIL');
--- Check who has which role:
--- select u.email, (o.user_id is not null) as owner, (g.user_id is not null) as gm from auth.users u left join public.owner o on o.user_id = u.id left join public.gm g on g.user_id = u.id order by u.email;
+-- ---------------------------------------------------------------- one person at a time on a GM account
+-- gm_lock: which login session currently holds each GM account. A session is one browser's login; Supabase puts its id in
+-- the access token as the session_id claim (auth.jwt() ->> 'session_id'). The lock lapses when its heartbeat is older than
+-- LOCK_MINUTES (2), e.g. after the holder's tab is closed without logging out.
+create table if not exists public.gm_lock (
+  -- one row per GM account (removed with the account).
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  -- the session holding it.
+  session_id text not null,
+  -- the holder's last sign of life; now() is the server time.
+  heartbeat timestamptz not null default now(),
+  -- when this session took the lock.
+  since timestamptz not null default now()
+);
+alter table public.gm_lock enable row level security;
+revoke all on public.gm_lock from anon, authenticated;
+
+-- my_session(): this request's login session id, or null (auth.jwt() returns the access token's claims).
+create or replace function public.my_session() returns text
+  language sql stable set search_path = ''
+  as $$ select nullif((select auth.jwt()) ->> 'session_id', '') $$;
+
+-- is_gm_account(): the signed-in account is in the gm table (a GM account), whichever session it is.
+create or replace function public.is_gm_account() returns boolean
+  language sql stable security definer set search_path = ''
+  as $$ select exists (select 1 from public.gm where user_id = (select auth.uid())) $$;
+
+-- is_gm() now also requires that this session holds the account's lock with a fresh heartbeat (interval '2 minutes' = LOCK_MINUTES).
+-- Everything GM-only (gm_material) is guarded by is_gm(), so a second device on the same GM account gets nothing.
+create or replace function public.is_gm() returns boolean
+  language sql stable security definer set search_path = ''
+  as $$ select exists (select 1 from public.gm g join public.gm_lock l on l.user_id = g.user_id
+                       where g.user_id = (select auth.uid()) and l.session_id = public.my_session()
+                         and l.heartbeat > now() - interval '2 minutes') $$;
+
+-- claim_gm_lock(): takes the lock for this session if it is free, lapsed or already this session's; returns a small JSON answer.
+-- plpgsql lets the function branch (PL/pgSQL docs); security definer lets it write gm_lock, which nobody may touch directly.
+create or replace function public.claim_gm_lock() returns jsonb
+  language plpgsql security definer set search_path = ''
+  as $$
+declare uid uuid := auth.uid(); sid text := public.my_session(); cur public.gm_lock;
+begin
+  -- only GM accounts, and only with a session id in the token.
+  if uid is null or sid is null or not exists (select 1 from public.gm where user_id = uid) then
+    return jsonb_build_object('ok', false, 'reason', 'not_gm');
+  end if;
+  -- read the current holder and lock the row against a simultaneous claim (SELECT ... FOR UPDATE).
+  select * into cur from public.gm_lock where user_id = uid for update;
+  -- someone else holds it and is still alive: refuse, saying how long ago they were last seen.
+  if found and cur.session_id <> sid and cur.heartbeat > now() - interval '2 minutes' then
+    return jsonb_build_object('ok', false, 'reason', 'in_use', 'heartbeat', cur.heartbeat, 'since', cur.since);
+  end if;
+  -- free, lapsed or ours: take it (insert ... on conflict do update = upsert).
+  insert into public.gm_lock (user_id, session_id, heartbeat, since) values (uid, sid, now(), now())
+    on conflict (user_id) do update set session_id = excluded.session_id, heartbeat = now(),
+      since = case when public.gm_lock.session_id = excluded.session_id then public.gm_lock.since else now() end;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- gm_heartbeat(): keeps this session's lock alive; false means the lock was lost (released by the owner, or taken after lapsing).
+create or replace function public.gm_heartbeat() returns boolean
+  language sql security definer set search_path = ''
+  as $$ update public.gm_lock set heartbeat = now() where user_id = (select auth.uid()) and session_id = public.my_session() returning true $$;
+
+-- release_gm_lock(): frees the lock when its holder logs out.
+create or replace function public.release_gm_lock() returns void
+  language sql security definer set search_path = ''
+  as $$ delete from public.gm_lock where user_id = (select auth.uid()) and session_id = public.my_session() $$;
+
+-- force_release_gm_lock(account email): lets the owner free a GM account that someone is stuck on.
+create or replace function public.force_release_gm_lock(account text) returns void
+  language sql security definer set search_path = ''
+  as $$ delete from public.gm_lock where public.is_owner() and user_id = (select id from auth.users where lower(email) = lower(account)) $$;
+
+-- only logged-in users may call these; the functions check everything else themselves.
+revoke execute on function public.my_session(), public.is_gm_account(), public.claim_gm_lock(), public.gm_heartbeat(), public.release_gm_lock(), public.force_release_gm_lock(text) from public, anon;
+grant execute on function public.my_session(), public.is_gm_account(), public.claim_gm_lock(), public.gm_heartbeat(), public.release_gm_lock(), public.force_release_gm_lock(text) to authenticated;
+
+-- ---------------------------------------------------------------- accounts and roles (run these lines on their own)
+-- Logins are usernames; each account's email is <username>@players.mothership.eliasmarvinney.com (nothing is ever sent there).
+-- Make accounts in Authentication > Users > Add user > Create new user, with Auto Confirm User ticked, e.g.:
+--   alex@players.mothership.eliasmarvinney.com      (Alex as a player)
+--   alex_gm@players.mothership.eliasmarvinney.com   (Alex's GM account; usernames are not case-sensitive, so alex_GM works too)
+-- A GM account: gets the GM view and GM tools (one person at a time).
+-- insert into public.gm (user_id) select id from auth.users where email = 'alex_gm@players.mothership.eliasmarvinney.com' on conflict do nothing;
+-- Take it away again:
+-- delete from public.gm where user_id = (select id from auth.users where email = 'alex_gm@players.mothership.eliasmarvinney.com');
+-- You, the site manager: owner (approves the queue, publishes) and a GM account of your own.
+-- insert into public.owner (user_id) select id from auth.users where email = 'YOURNAME_gm@players.mothership.eliasmarvinney.com' on conflict do nothing;
+-- insert into public.gm (user_id) select id from auth.users where email = 'YOURNAME_gm@players.mothership.eliasmarvinney.com' on conflict do nothing;
+-- Free a GM account someone is stuck on (only works for the owner; or from here in the SQL Editor):
+-- delete from public.gm_lock where user_id = (select id from auth.users where email = 'alex_gm@players.mothership.eliasmarvinney.com');
+-- Who has which role, and who holds a GM lock:
+-- select u.email, (o.user_id is not null) as owner, (g.user_id is not null) as gm, l.heartbeat as gm_lock_heartbeat from auth.users u left join public.owner o on o.user_id = u.id left join public.gm g on g.user_id = u.id left join public.gm_lock l on l.user_id = u.id order by u.email;
