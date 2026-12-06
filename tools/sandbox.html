@@ -1,15 +1,142 @@
-<!-- Player edition sandbox controls: visitors can change their own copy of the map (kept in their browser by shim.js),
-     and reset it to the GM's map. There is deliberately no way to send changes to the GM from here. -->
+<!-- Player edition controls (added to the player starmap by tools/build.py).
+     Everyone: can change their own copy of the map (kept in their browser by shim.js) and reset it to the GM's map.
+     Logged-in players (accounts the GM creates in Supabase): can also submit their changes to the GM's approval queue.
+     Visitors without a login have no way to send changes. Supabase settings: see the parameter register in supabase/README.md. -->
+<style>
+/* the login / submit dialog: a full-screen dim layer with a centred panel; colours come from the starmap's own CSS variables */
+#otwBox{position:fixed;inset:0;z-index:60;background:#000a;display:flex;align-items:flex-start;justify-content:center;padding:max(16px,6vh) 16px;overflow:auto}
+#otwBox[hidden]{display:none}
+#otwBox .in{width:min(520px,100%);background:var(--panel-solid);border:1px solid var(--rule-hi);border-radius:6px;padding:18px;display:flex;flex-direction:column;gap:12px;font-size:14px}
+#otwBox h2{font:700 18px/1.2 var(--f-display);margin:0;letter-spacing:.03em}
+#otwBox h3{font:600 13px/1.2 var(--f-mono);margin:4px 0 0;color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+#otwBox p{margin:0;color:var(--dim);line-height:1.5}
+#otwBox label{display:flex;flex-direction:column;gap:4px;font:500 12px/1.2 var(--f-mono);color:var(--dim)}
+#otwBox input{background:var(--void);color:var(--fg);border:1px solid var(--rule-hi);border-radius:4px;padding:8px;font:13px/1.4 var(--f-body)}
+#otwBox ul{margin:0;padding-left:18px;color:var(--fg)}
+#otwBox .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#otwBox .sp{flex:1}
+#otwBox .ok{color:#4fc96f}
+#otwBox .err{color:#ff7a6b}
+#otwBox .subs li{color:var(--dim)}
+#otwBox .subs b{color:var(--fg);font-weight:500}
+</style>
+<div id="otwBox" hidden role="dialog" aria-modal="true" aria-labelledby="otwT"><div class="in" id="otwIn"></div></div>
 <script>
 // (function(){ ... })() is an immediately invoked function expression (MDN: Glossary/IIFE); it keeps these names out of the page's global scope.
 (function(){
-  // document.getElementById returns the element with that id (MDN: Document/getElementById); otwReset is the "Reset to the GM's map" button build.py puts in the toolbar.
-  var b=document.getElementById('otwReset');
-  // OTW.changed() (shim.js) is true when this visitor has changed anything; the Reset button shows only then, via the boolean "hidden" property (MDN: HTMLElement/hidden).
-  function upd(){b.hidden=!OTW.changed();}
-  // run once now, then every 1.5 s with setInterval (MDN: setInterval), so the button appears soon after the first edit.
-  upd();setInterval(upd,1500);
-  // confirm() shows a yes/no box (MDN: Window/confirm); on yes, OTW.reset() (shim.js) clears this browser's changes and reloads the GM's map.
-  b.onclick=function(){if(confirm("Reset the map to the GM's version? Everything you changed in this browser will be lost."))OTW.reset();};
+  // The Supabase project's address (Supabase dashboard > Connect; parameter register).
+  var SB_URL='https://vgkgehmgazgiiqeahnxl.supabase.co';
+  // The project's publishable key: public by design, its rights limited by the database rules in supabase/setup.sql (Supabase docs, "API keys").
+  var SB_KEY='sb_publishable_OjBb_TA0FqV4PYeMVj1Mvw_r17LEibj';
+  // Where supabase-js keeps the login session in this browser's localStorage (supabase-js createClient auth.storageKey).
+  var AUTH_KEY='otw-auth';
+  // document.getElementById returns the element with that id (MDN): the toolbar's Reset button, the dialog and its inner panel.
+  var reset=document.getElementById('otwReset'),box=document.getElementById('otwBox'),inner=document.getElementById('otwIn');
+  // document.createElement makes the toolbar's login button (MDN); class "btn" gives it the toolbar's look.
+  var btn=document.createElement('button');btn.className='btn';btn.type='button';btn.id='otwPlayer';
+  // insertBefore puts it just left of Reset in the toolbar (MDN: Node/insertBefore).
+  reset.parentNode.insertBefore(btn,reset);
+  // sb = the Supabase client once loaded; user = the signed-in account or null; msg/msgOk = the last message shown in the dialog.
+  var sb=null,user=null,msg='',msgOk=false,subs=[];
+  // esc() makes text safe to put in HTML by replacing &, <, >, " (OWASP output encoding).
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // load(): fetches the bundled supabase-js (assets/vendor/supabase.js, v2.119.0) once, on demand, then creates the client (supabase-js createClient docs).
+  function load(){
+    // if already loaded, hand back the same client.
+    if(sb)return Promise.resolve(sb);
+    // a Promise wraps the script load (MDN: Promise); new URL resolves the path relative to this page.
+    return new Promise(function(res,rej){var s=document.createElement('script');s.src=new URL('../assets/vendor/supabase.js',location.href).href;
+      // onload: the library defines window.supabase; createClient with persistSession keeps the login across visits; detectSessionInUrl off because the map uses the URL hash for its own links.
+      s.onload=function(){sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{storageKey:AUTH_KEY,persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});res(sb);};
+      // onerror: the file could not be fetched (offline): report it.
+      s.onerror=function(){rej(new Error('Could not load the login library. Check your connection.'));};
+      // appending the script tag starts the download (MDN: Node/appendChild).
+      document.head.appendChild(s);});
+  }
+  // refreshUser(): asks Supabase who is signed in (supabase-js auth.getSession) and, if someone is, loads their recent submissions.
+  function refreshUser(){return load().then(function(c){return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;return user?loadSubs():null;}).then(paint);}
+  // loadSubs(): the player's last 10 submissions with their status; the database rules only ever return the player's own (supabase-js select/order/limit).
+  function loadSubs(){return sb.from('proposals').select('id,created_at,status').order('created_at',{ascending:false}).limit(10).then(function(r){subs=r.error?[]:r.data;});}
+  // paint(): updates the toolbar button's label to match the state (signed out / signed in, and whether there are unsent changes).
+  function paint(){
+    // OTW.changed() (shim.js) is true when this browser holds changes to the map.
+    var ch=OTW.changed();
+    // Reset shows only when there is something to reset (the boolean "hidden" property, MDN).
+    reset.hidden=!ch;
+    // the label: "Player log in" when signed out; "Submit to GM" when signed in with changes; otherwise "Player account".
+    btn.textContent=!user?'Player log in':ch?'Submit to GM':'Player account';
+    // the tooltip explains the button.
+    btn.title=!user?'Players with an account from the GM can log in to send their map changes for approval':'Your account and what you have sent to the GM';
+    // if the dialog is open and the state changed, redraw it too (only then, so typing in its boxes is never wiped).
+    var st=(user?user.id:'')+'|'+ch;if(st!==last){last=st;if(!box.hidden)draw();}
+  }
+  // the state paint() last drew for.
+  var last='';
+  // count(): a readable list of what this browser has changed, e.g. "2 systems", from OTW.count() (shim.js).
+  function count(){var n=OTW.count(),L={systems:['system','systems'],bodies:['planetary system','planetary systems'],objects:['object','objects'],routes:['jump line','jump lines'],hexworlds:['hex world','hex worlds'],hexstacks:['hex stack','hex stacks']};
+    // Object.keys lists the collections changed; map turns each into a list item (MDN: Array/map).
+    return Object.keys(n).map(function(c){var l=L[c]||[c,c];return '<li>'+n[c]+' '+(n[c]===1?l[0]:l[1])+'</li>';}).join('');}
+  // draw(): fills the dialog for the current state.
+  function draw(){var h='';
+    // signed out: the login form.
+    if(!user){h='<h2 id="otwT">Player log in</h2><p>Accounts are made by the GM. Logging in lets you send your changes to the map for the GM to approve. Without an account you can still change your own copy of the map in this browser.</p>'+
+      '<label>Email<input id="otwEm" type="email" autocomplete="username"></label><label>Password<input id="otwPw" type="password" autocomplete="current-password"></label>'+
+      '<div class="row"><button class="btn pri" type="button" id="otwGo">Log in</button><span class="sp"></span><button class="btn" type="button" data-x>Close</button></div>';}
+    // signed in: who, what can be sent, past submissions, password change, log out.
+    else{var ch=OTW.changed(),nm='';try{nm=localStorage.getItem('otw-name')||'';}catch(e){}
+      h='<h2 id="otwT">Player account</h2><p>Signed in as <b>'+esc(user.email)+'</b>.</p>';
+      // with changes: the name box and the Submit button.
+      if(ch)h+='<h3>Your changes</h3><ul>'+count()+'</ul><label>Your name (or character)<input id="otwNm" value="'+esc(nm)+'" placeholder="So the GM knows who it is from"></label><div class="row"><button class="btn pri" type="button" id="otwSend">Submit to the GM</button></div>';
+      // without changes: a hint.
+      else h+='<p>You have no changes to send. Change the map, then come back here to submit it.</p>';
+      // past submissions with their status (pending, reviewed, dismissed).
+      if(subs.length)h+='<h3>Sent</h3><ul class="subs">'+subs.map(function(s){return '<li>'+esc(new Date(s.created_at).toLocaleString())+': <b>'+esc(s.status)+'</b></li>';}).join('')+'</ul>';
+      // password change and log out.
+      h+='<h3>Password</h3><div class="row"><input id="otwNp" type="password" autocomplete="new-password" placeholder="New password (8+ characters)" style="flex:1"><button class="btn" type="button" id="otwPwSet">Change</button></div>'+
+        '<div class="row"><button class="btn" type="button" id="otwOut">Log out</button><span class="sp"></span><button class="btn" type="button" data-x>Close</button></div>';}
+    // the last message, green for success, red for a problem.
+    if(msg)h+='<p class="'+(msgOk?'ok':'err')+'" role="status">'+esc(msg)+'</p>';
+    // keep anything typed: note each input's value by id before redrawing (MDN: HTMLInputElement.value).
+    var keep={};inner.querySelectorAll('input[id]').forEach(function(i){keep[i.id]=i.value;});
+    // innerHTML replaces the panel's content (MDN: Element/innerHTML).
+    inner.innerHTML=h;
+    // put the typed values back where the same box still exists, then wire up the buttons.
+    Object.keys(keep).forEach(function(k){var i=inner.querySelector('#'+k);if(i&&keep[k])i.value=keep[k];});bind();}
+  // say(): sets the message and redraws.
+  function say(m,ok){msg=m;msgOk=!!ok;draw();}
+  // bind(): connects each button in the dialog to its action (MDN: onclick).
+  function bind(){
+    // Close buttons hide the dialog.
+    inner.querySelectorAll('[data-x]').forEach(function(b){b.onclick=function(){box.hidden=true;msg='';};});
+    var go=inner.querySelector('#otwGo');
+    // Log in: supabase-js auth.signInWithPassword with the typed email and password.
+    if(go)go.onclick=function(){go.disabled=true;say('Logging in…',true);load().then(function(c){return c.auth.signInWithPassword({email:inner.querySelector('#otwEm').value.trim(),password:inner.querySelector('#otwPw').value});})
+      .then(function(r){if(r.error)throw r.error;msg='';return refreshUser();}).catch(function(e){say(/invalid/i.test(e.message||'')?'That email and password don’t match an account. Check them, or ask the GM.':(e.message||'Log in failed.'));});};
+    var send=inner.querySelector('#otwSend');
+    // Submit: packages this browser's changes with OTW.submission() (shim.js) and inserts them into the proposals table (supabase-js insert).
+    if(send)send.onclick=function(){var nm=inner.querySelector('#otwNm').value.trim();try{localStorage.setItem('otw-name',nm);}catch(e){}
+      send.disabled=true;say('Sending…',true);var p=OTW.submission(nm);
+      sb.from('proposals').insert({author_name:nm.slice(0,80),map:String(p.map).slice(0,40),payload:p}).then(function(r){if(r.error)throw r.error;return loadSubs();})
+        .then(function(){say('Sent. The GM will look through it. Your changes stay on your map in this browser until you press Reset.',true);})
+        .catch(function(e){say('Could not send: '+(e.message||'error')+'. Your changes are still here; try again.');});};
+    var pw=inner.querySelector('#otwPwSet');
+    // Change password: supabase-js auth.updateUser({password}); at least 8 characters (a choice, see the parameter register).
+    if(pw)pw.onclick=function(){var v=inner.querySelector('#otwNp').value;if(v.length<8){say('Use at least 8 characters.');return;}
+      sb.auth.updateUser({password:v}).then(function(r){if(r.error)throw r.error;say('Password changed.',true);}).catch(function(e){say(e.message||'Could not change the password.');});};
+    var out=inner.querySelector('#otwOut');
+    // Log out: supabase-js auth.signOut clears the session from this browser.
+    if(out)out.onclick=function(){sb.auth.signOut().then(function(){user=null;subs=[];say('Logged out.',true);paint();});};
+  }
+  // the toolbar button opens the dialog and refreshes the account state.
+  btn.onclick=function(){box.hidden=false;msg='';draw();if(user||sb)refreshUser().catch(function(e){say(e.message);});};
+  // Escape closes the dialog (MDN: KeyboardEvent.key).
+  box.addEventListener('keydown',function(e){if(e.key==='Escape')box.hidden=true;});
+  // Reset: confirm() shows a yes/no box (MDN); on yes, OTW.reset() (shim.js) clears this browser's changes and reloads the GM's map.
+  reset.onclick=function(){if(confirm("Reset the map to the GM's version? Everything you changed in this browser will be lost."))OTW.reset();};
+  // on page load: if this browser holds a saved login, load the library and restore it; otherwise stay signed out without loading anything.
+  var saved=false;try{saved=!!localStorage.getItem(AUTH_KEY);}catch(e){}
+  if(saved)refreshUser().catch(function(){paint();});
+  // keep the button's label current as the map is edited: now and every 1.5 s (MDN: setInterval).
+  paint();setInterval(paint,1500);
 })();
 </script>

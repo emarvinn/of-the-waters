@@ -4,13 +4,14 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 
 - `index.html`: home page
 - `_episodes/`: one Markdown file per session (copy `_templates/episode.md`); images go in `assets/episodes/`
-- `starmap/`: player edition of the starmap, a snapshot of the GM's map, with the hex survey map built in (`starmap/hex.html`; a planet's profile opens it). Visitors can edit their own copy as a sandbox: changes stay in their own browser and never reach the GM's map (**Reset to the GM's map** clears them). There is no way to send sandbox changes to the GM.
+- `starmap/`: player edition of the starmap, a snapshot of the GM's map, with the hex survey map built in (`starmap/hex.html`; a planet's profile opens it). Visitors can edit their own copy as a sandbox: changes stay in their own browser (**Reset to the GM's map** clears them) and they can't send them anywhere. Players with an account from the GM use **Player log in** to submit their changes to the GM's approval queue; see `supabase/README.md`.
 - `chronology/`: read-only setting timeline
 - `world-classes/`: the world-classification reference
+- `supabase/`: setup for player logins and the approval queue (`setup.sql`, `README.md`); not published
 
 The starmap, chronology and world-class pages are generated from the GM's working copies; notes marked GM-only are left out.
 
-Everything the pages need is in the repository: three.js in `assets/vendor/`, the fonts in `assets/fonts/`; nothing is loaded from other sites.
+Everything the pages need is in the repository: three.js and supabase-js in `assets/vendor/`, the fonts in `assets/fonts/`. The only other site contacted is the Supabase project, and only when a player logs in.
 
 `tools/build_all.py` builds the player site (`site`, using `tools/build.py`), the GM's offline edition for the vault (`offline`, with `tools/vaultshim.js`) and the engine-only starmap (`engine`).
 
@@ -26,6 +27,6 @@ This repository uses two licenses.
 
 - Mothership is a trademark of Tuesday Knight Games. This is an unofficial fan campaign, not affiliated with or endorsed by them; the site reproduces none of their text or art and does not use their logo.
 - Terminology and ideas from the Orion's Arm Universe Project (https://orionsarm.com), used with permission: the NoLWoCS and EWoCS world classifications, and alien biochemistry, ecology and exotic-life concepts in the planetary profiles. One catch-all credit on the Credits page covers all of it. Never copy their text beyond a short phrase or a technical term; write everything in our own words. Orion's Arm content belongs to the project and its contributors.
-- Star data from the HYG database (Hipparcos, Yale, Gliese, Gaia); known exoplanets from the Open Exoplanet Catalogue and NASA Exoplanet Archive; three.js (MIT, `assets/vendor/three-LICENSE.txt`); fonts Chakra Petch, IBM Plex and Barlow under the SIL Open Font License (`assets/fonts/OFL.txt`).
+- Star data from the HYG database (Hipparcos, Yale, Gliese, Gaia); known exoplanets from the Open Exoplanet Catalogue and NASA Exoplanet Archive; three.js (MIT, `assets/vendor/three-LICENSE.txt`); supabase-js (MIT, `assets/vendor/supabase-js-LICENSE.txt`); fonts Chakra Petch, IBM Plex and Barlow under the SIL Open Font License (`assets/fonts/OFL.txt`).
 
 Never add module or rulebook text, maps or art from Tuesday Knight Games or other publishers here: write episode recaps in your own words.

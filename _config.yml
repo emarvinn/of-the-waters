@@ -8,5 +8,5 @@ collections:
 defaults:
   - scope: { path: "", type: episodes }
     values: { layout: episode }
-exclude: [README.md, _templates, tools]
+exclude: [README.md, _templates, tools, supabase]
 markdown: kramdown
