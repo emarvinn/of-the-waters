@@ -118,6 +118,12 @@ title: Crew
 .li.o{grid-template-columns:minmax(0,1fr) minmax(0,3fr) 34px}
 .li .bal{font:14px var(--f-mono);text-align:right}
 @media (max-width:640px){.li.h,.li.l,.li.o{grid-template-columns:1fr 1fr}}
+/* crew locations */
+.rc .loc{color:var(--accent)}
+.locb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:10px 0;padding:8px 10px;border:1px solid var(--rule-hi);border-radius:6px}
+.locb .locf{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 260px}
+.locb input{flex:1 1 180px;min-width:0}
+.locb .ref{flex-basis:100%;margin:0}
 </style>
 <div class="eyebrow">Of the Waters</div><h1>Crew</h1>
 <p class="cr-note">The crew is a company. People come and go; the company, its ship and the ship's AI carry on.</p>
@@ -196,7 +202,9 @@ document.addEventListener('DOMContentLoaded',function(){
     if(!shown.length){ros.innerHTML='<p class="cr-note">No one is aboard.'+(user?' Use New character to add yours, or hire from Contacts.':'')+(lost?' '+lost+' in the Memorial.':'')+'</p>';return;}
     ros.innerHTML=shown.map(function(r){var d=r.data||{};return '<button type="button" class="rc'+(d.status==='Dead'?' dead':'')+'" data-id="'+esc(r.id)+'"'+(cur&&cur.id===r.id?' aria-current="true"':'')+'>'+
       '<b>'+esc(d.name||'(unnamed)')+'</b><span class="meta">'+(d.class?'<span class="tag '+esc(d.class)+'">'+esc(d.class)+'</span> ':'')+esc(d.role||'')+'</span>'+
-      '<span class="meta">'+esc(d.status||'Active')+(d.pronouns?' · '+esc(d.pronouns):'')+' · High Score '+esc(d.highScore||'0')+'</span></button>';}).join('');
+      '<span class="meta">'+esc(d.status||'Active')+(d.pronouns?' · '+esc(d.pronouns):'')+' · High Score '+esc(d.highScore||'0')+'</span>'+
+      // where they are (crew_positions; filled in by the continuity script below, window.OTWLoc).
+      (user&&!r.roster?'<span class="meta loc" data-loc="'+esc(r.id)+'">'+esc(window.OTWLoc?OTWLoc.label(r.id):'')+'</span>':'')+'</button>';}).join('');
     ros.querySelectorAll('.rc').forEach(function(b){b.onclick=function(){var r=rows.filter(function(x){return x.id===b.dataset.id;})[0];if(!r)return;
       if(r.roster){A.open();return;} if(dirty&&!confirm('Leave this sheet with unsaved changes?'))return;
       cur=JSON.parse(JSON.stringify(r));dirty=false;msg='';drawSheet();draw();sh.scrollIntoView({behavior:'smooth',block:'start'});};});}
@@ -220,6 +228,8 @@ document.addEventListener('DOMContentLoaded',function(){
     h+='<h2>Crew member</h2><div class="row">'+f('name','Name','grow')+f('pronouns','Pronouns','w120')+sel('class','Class',CLASSES,'w120')+
       '<label class="grow">Crew role<input data-k="role" list="crRoles" value="'+esc(d.role)+'"></label><datalist id="crRoles">'+ROLES.map(function(r){return '<option value="'+esc(r)+'">';}).join('')+'</datalist>'+
       sel('status','Status',STATUS,'w120')+f('highScore','High Score','w90')+f('hired','Joined the company','w120','date')+'</div><p class="ref">High Score: sessions this character has survived (PSG p. 18).</p>';
+    // the location line and its editor (the continuity script fills and wires it; saved sheets only).
+    if(cur.id)h+='<div data-locblock="'+esc(cur.id)+'">'+(window.OTWLoc?OTWLoc.block(cur.id):'')+'</div>';
     if(d.status==='Dead'||d.status==='Missing'||d.status==='Retired')h+='<div class="row">'+f('cause',d.status==='Dead'?'What killed them':'What happened','grow')+f('lost','Date','w120','date')+'</div>';
     if((A.gm()||owner)&&players.length)h+='<div class="row"><label class="w120" style="flex:0 0 220px">Player account<select data-player>'+players.map(function(p){return '<option value="'+esc(p.id)+'"'+(p.id===cur.player?' selected':'')+'>'+esc(A.username(p.username+'@players.mothership.eliasmarvinney.com'))+'</option>';}).join('')+'</select></label></div>';
     // stats and saves (PSG pp. 4, 18)
@@ -355,7 +365,10 @@ document.addEventListener('DOMContentLoaded',function(){
   function form(kind){var box=$(E[kind].edit),o=ed[kind];if(!o){box.innerHTML='';return;}ed.cur=o;var r=o.rec,d=r.data,can=canEdit(r),h='<section class="sheet small">';
     if(kind==='asset'){h+='<h2>Crew asset</h2><div class="row">'+inp('name','Name','grow')+opt('type','Type',ATYPES.slice())+opt('status','Status',ASTATUS.slice())+inp('value','Value (cr)','w120')+'</div>'+
       '<div class="row">'+inp('holder','Held by','grow','The crew, or a crew member')+inp('location','Where','grow')+inp('due','Due / expires','w120')+'</div>';
-      if((d.type||'Ship')==='Ship')h+='<h2>Ship</h2><div class="row">'+inp('shipClass','Class (0–V)','w90')+inp('thrusters','Thrusters','w90')+inp('battle','Battle','w90')+inp('systems','Systems','w90')+inp('hull','Hull','w90')+inp('mdmg','MDMG','w90')+inp('fuel','Fuel','w90')+inp('warpCores','Warp cores','w90')+inp('crewCap','Crew capacity','w90')+'</div><p class="ref">Ship stats as in the Shipbreaker\'s Toolkit (pp. 6, 30–35).</p>';
+      if((d.type||'Ship')==='Ship')h+='<h2>Ship</h2><div class="row">'+inp('shipClass','Class (0–V)','w90')+inp('thrusters','Thrusters','w90')+inp('battle','Battle','w90')+inp('systems','Systems','w90')+inp('hull','Hull','w90')+inp('mdmg','MDMG','w90')+inp('fuel','Fuel','w90')+inp('warpCores','Warp cores','w90')+inp('crewCap','Crew capacity','w90')+'</div><p class="ref">Ship stats as in the Shipbreaker\'s Toolkit (pp. 6, 30–35).</p>'+
+        // the deck plan, drawn in the hex map's ship mode (the button is handled by the continuity script, data-sch).
+        // (a new ship gets its button after its first save, in save() below.)
+        '<div class="row" data-schrow>'+(r.id?'<button class="btn2" type="button" data-sch="'+esc(r.id)+'">Ship schematic</button>':'')+'</div>';
       h+=inp('summary','One-line summary','grow')+txt('notes','Terms, history, upgrades, repairs');}
     else{h+='<h2>NPC</h2><div class="row">'+inp('name','Name','grow')+inp('pronouns','Pronouns','w120')+inp('occupation','Occupation','grow')+inp('affiliation','Faction / employer','grow')+'</div>'+
       '<div class="row">'+opt('standing','Standing with the crew',STANDING.slice(),'grow')+opt('status','Status',NSTATUS.slice())+inp('location','Last seen','grow')+'</div>'+
@@ -384,7 +397,9 @@ document.addEventListener('DOMContentLoaded',function(){
     return q.then(function(x){if(x.error)throw x.error;if(!x.data||!x.data.length){o.msg='Someone else saved this a moment ago. Close and reopen it to see their version.';o.ok=false;form(kind);return;}
         var n=x.data[0];r.id=n.id;r.created_by=n.created_by;r.updated_at=n.updated_at;r.updated_by=n.updated_by;o.dirty=false;
         var i=recs.findIndex(function(z){return z.id===n.id;});if(i>=0)recs[i]=JSON.parse(JSON.stringify(r));else recs.push(JSON.parse(JSON.stringify(r)));
-        var b=$(E[kind].edit).querySelector('.bar span');if(b)b.textContent='Saved';draw(kind);})
+        var b=$(E[kind].edit).querySelector('.bar span');if(b)b.textContent='Saved';
+        // a ship saved for the first time: show its Ship schematic button now that it has an id.
+        var sr=$(E[kind].edit).querySelector('[data-schrow]');if(sr&&!sr.firstChild)sr.innerHTML='<button class="btn2" type="button" data-sch="'+esc(r.id)+'">Ship schematic</button>';draw(kind);})
       .catch(function(e){o.msg='Could not save: '+(e.message||e);o.ok=false;form(kind);});}
   // promote(npc): creates a crew sheet from the NPC for a chosen player (characters table; the GM on duty or the owner),
   // then marks the NPC "Promoted to crew". Per the PSG (pp. 40-41) a contractor becoming a player character rolls Stats as
@@ -469,10 +484,12 @@ document.addEventListener('DOMContentLoaded',function(){
   // load(): the company, AI, fragment and log records the rules allow (GM-only ones only for the GM on duty and the owner),
   // and the usernames for player records. Visitors get nothing (the roster and memorial come from the Personnel script).
   function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
-      if(!user){recs=[];players=[];KINDS.forEach(function(k){ed[k]=null;});return;}
+      if(!user){recs=[];players=[];pos={};KINDS.forEach(function(k){ed[k]=null;});return;}
       return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);
-        return Promise.all([sb.from('crew_records').select(COLS).in('kind',KINDS).order('created_at'),sb.rpc('crew_players')]);})
+        return Promise.all([sb.from('crew_records').select(COLS).in('kind',KINDS).order('created_at'),sb.rpc('crew_players'),sb.from('crew_positions').select('character_id,place,updated_at,updated_by')]);})
         .then(function(x){if(x[0].error)throw x[0].error;recs=x[0].data||[];players=x[1].data||[];
+          // positions: {characterId: {place, updated_at, updated_by}} (none yet if setup.sql hasn't been rerun: x[2].error).
+          pos={};(x[2].data||[]).forEach(function(p){pos[p.character_id]=p;});
           // open editors follow the saved copy unless they hold unsaved changes; a record deleted elsewhere closes.
           KINDS.forEach(function(k){var o=ed[k];if(o&&o.rec.id&&!o.dirty){var n=recs.filter(function(z){return z.id===o.rec.id;})[0];if(n)o.rec=copy(n);else ed[k]=null;}});
           // the company record is always open (there is one per site).
@@ -566,8 +583,12 @@ document.addEventListener('DOMContentLoaded',function(){
     var s=flagship(),h='';
     if(s){var d=s.data||{};h+='<div class="card"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="meta">'+esc(['Class '+(d.shipClass||'?'),d.status,d.location].filter(Boolean).join(' · '))+'</div>'+
       '<div class="figs">'+[['Thrusters','thrusters'],['Battle','battle'],['Systems','systems'],['Hull','hull'],['MDMG','mdmg'],['Fuel','fuel'],['Warp cores','warpCores'],['Crew cap.','crewCap']].map(function(x){return fig(x[0],d[x[1]]||'–');}).join('')+'</div>'+
-      (d.notes?paras(d.notes):'')+'<div class="acts"><button class="btn2" type="button" data-asset="'+esc(s.id)+'">Edit in Crew assets</button></div></div>';}
+      (d.notes?paras(d.notes):'')+'<div class="acts"><button class="btn2" type="button" data-sch="'+esc(s.id)+'">Ship schematic</button><button class="btn2" type="button" data-asset="'+esc(s.id)+'">Edit in Crew assets</button></div></div>';}
     else h+='<p class="cr-note">No ship yet. Add one in <a href="#assets" data-goto="assets">Assets &amp; ledger</a> (type Ship). If the ship is lost, the next one takes over here and the history carries on.</p>';
+    // who's where: everyone aboard the company's books (not the dead or retired), with their current location.
+    var crew=rows.filter(function(r){return !gone(r)&&!r.roster;});
+    if(crew.length)h+='<h2 class="sub2">Who\'s where</h2><div class="plwrap"><table class="pl"><tbody>'+crew.map(function(r){return '<tr><td>'+esc((r.data||{}).name||'(unnamed)')+'</td><td data-loc="'+esc(r.id)+'">'+esc(locOf(r.id))+'</td></tr>';}).join('')+'</tbody></table></div>'+
+      '<p class="ref">Crew tokens on the hex map (or the ship schematic) report here automatically. With no token placed, a crew member is aboard the flagship.</p>';
     // service history (stored on the company record, so it survives the ship).
     h+='<h2 class="sub2">Service history</h2>';
     if(!ed.company)h+='<p class="cr-note">Set up the company first (Company tab); the history is kept with it.</p>';
@@ -684,13 +705,44 @@ document.addEventListener('DOMContentLoaded',function(){
     var n=box.querySelector('[data-new]');if(n)n.onclick=function(){if(open('log',{id:null,kind:'log',data:{date:today(),type:'Recap',title:'',episode:'',body:''},gm_only:true}))drawAll(true);};
     box.querySelectorAll('[data-ed]').forEach(function(b){b.onclick=function(){var r=recs.filter(function(z){return z.id===b.dataset.ed;})[0];if(r&&open('log',copy(r))){drawAll(true);box.scrollIntoView({behavior:'smooth'});}};});}
 
+  // ---- crew locations: crew_positions rows, written by the hex map (assets/crewlink.js) when a linked token moves, or typed here.
+  // pos = {characterId: row}; no row = aboard the flagship.
+  var pos={};
+  // SHIP_MODE: whether the hex map can open a ship's schematic (starmap/hex.html#ship-<assetId>). Handed to the hex map chat
+  // on 2026-12-06; set to true once its ship mode is on the website.
+  var SHIP_MODE=false;
+  function rowOf(id){return rows.filter(function(r){return r.id===id;})[0];}
+  // locOf(id): the location line; canMove(r): players move their own, the GM on duty and the owner anyone (as the rules).
+  function locOf(id){var p=pos[id],s=flagship();return p&&p.place&&p.place.label?p.place.label:'Aboard '+(s?(s.data||{}).name||'the ship':'the ship');}
+  function canMove(r){return !!(user&&r&&!r.roster&&(r.player===user.id||gmish()));}
+  // locBlock(id): the location line and editor inside a character sheet.
+  function locBlock(id){var r=rowOf(id),p=pos[id];if(!user||!r||gone(r))return '';
+    return '<div class="locb"><span>Location: <b>'+esc(locOf(id))+'</b> <small>'+(p?'(set by '+esc(String(p.updated_by||'').replace(/_gm$/i,'_GM'))+', '+esc(new Date(p.updated_at).toLocaleString())+')':'(default)')+'</small></span>'+
+      (canMove(r)?'<span class="locf"><input data-locin="'+esc(id)+'" placeholder="Somewhere else? e.g. shore leave at the station" aria-label="New location"><button class="btn2" type="button" data-locset="'+esc(id)+'">Set</button>'+(p?'<button class="btn2" type="button" data-locclr="'+esc(id)+'">Back aboard</button>':'')+'</span>':'')+
+      '<p class="ref">Moving this crew member\'s token on the hex map updates this automatically.</p></div>';}
+  // paintLoc(): refreshes every location slot on the page (roster cards, the sheet, who's where), but not a box being typed in.
+  function paintLoc(){document.querySelectorAll('[data-loc]').forEach(function(el){el.textContent=user?locOf(el.dataset.loc):'';});
+    document.querySelectorAll('[data-locblock]').forEach(function(el){if(el.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;el.innerHTML=locBlock(el.dataset.locblock);});}
+  // window.OTWLoc: lets the Personnel script draw the slots with the current values.
+  window.OTWLoc={label:function(id){return user?locOf(id):'';},block:locBlock};
+  // clicks anywhere on the page (event delegation, MDN): Set / Back aboard on a sheet, Ship schematic on a ship.
+  document.addEventListener('click',function(e){var t=e.target instanceof Element?e.target:null;if(!t)return;
+    var sc=t.closest('[data-sch]');
+    if(sc){if(!SHIP_MODE){alert('The ship designer opens in the hex map once its ship mode is ready (requested from the hex map chat on 2026-12-06).');return;}
+      window.open('../starmap/hex.html#ship-'+encodeURIComponent(sc.dataset.sch),'_blank');return;}
+    var st=t.closest('[data-locset]'),cl=t.closest('[data-locclr]');if(!st&&!cl)return;var id=st?st.dataset.locset:cl.dataset.locclr;
+    // Set: a typed place ({where:'note'}); Back aboard: forget the position (supabase-js upsert / delete).
+    var q;if(st){var i=document.querySelector('[data-locin="'+id+'"]'),v=i?i.value.trim():'';if(!v)return;
+      q=sb.from('crew_positions').upsert({character_id:id,place:{where:'note',label:v.slice(0,200)}}).select('character_id,place,updated_at,updated_by').then(function(x){if(x.error)throw x.error;pos[id]=x.data[0];});}
+    else q=sb.from('crew_positions').delete().eq('character_id',id).then(function(x){if(x.error)throw x.error;delete pos[id];});
+    q.then(function(){var a=document.activeElement;if(a&&a.blur)a.blur();paintLoc();}).catch(function(err){alert('Could not save the location: '+(err.message||err));});});
   // drawAll(force): every area of this script.
-  function drawAll(force){drawCompany(force);drawShip(force);drawAI(force);drawFragments(force);drawMemorial(force);drawPlayers(force);drawLedger(force);drawLog(force);}
+  function drawAll(force){drawCompany(force);drawShip(force);drawAI(force);drawFragments(force);drawMemorial(force);drawPlayers(force);drawLedger(force);drawLog(force);paintLoc();}
   // the other scripts' data: character sheets (Personnel) and assets (Assets), sent as events whenever they change.
   // a sheet whose player isn't in the username list yet (a first character just made): fetch the list again.
-  document.addEventListener('crew-rows',function(e){rows=e.detail.rows||[];drawCompany(false);drawMemorial(false);drawPlayers(false);
+  document.addEventListener('crew-rows',function(e){rows=e.detail.rows||[];drawCompany(false);drawShip(false);drawMemorial(false);drawPlayers(false);paintLoc();
     if(user&&sb&&rows.some(function(r){return r.player&&!players.some(function(p){return p.id===r.player;});}))sb.rpc('crew_players').then(function(x){if(x.data){players=x.data;drawMemorial(false);drawPlayers(false);}});});
-  document.addEventListener('crew-assets',function(e){assets=e.detail.assets||[];drawCompany(false);drawShip(false);if(!ed.ai)drawAI(false);});
+  document.addEventListener('crew-assets',function(e){assets=e.detail.assets||[];drawCompany(false);drawShip(false);if(!ed.ai)drawAI(false);paintLoc();});
   // refresh every 15 seconds while nothing here is unsaved; reload on log in / out (and pick the default tab if none was linked).
   setInterval(function(){if(!KINDS.some(function(k){return ed[k]&&ed[k].dirty;})&&!document.hidden)load();},15000);
   document.addEventListener('otw-auth',function(){var u=A.user();if((u&&u.id)!==(user&&user.id))KINDS.forEach(function(k){ed[k]=null;});if(!location.hash)tab('');load();});

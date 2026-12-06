@@ -65,6 +65,13 @@ The Crew page is organised as a company that outlives its members, in tabs: **Co
 
 Character sheets gained **Joined the company** and a date of loss (filled in automatically when Status leaves Active). Dead and retired characters move from Personnel to the **Memorial**, which also shows what the AI thought of them. **Player records** (Personnel tab) list each player's characters, total sessions survived and best High Score; usernames come from `crew_players()`, which lists only accounts that own a sheet. Asset type **AI core** lets the AI move to a new hull.
 
+## Crew locations and ship schematics (the hex map link)
+
+- **`crew_positions`**: where each crew member is, one row per character sheet: `place` = `{where: 'ship' | 'world' | 'note', label, ...}`. `label` is the line the Crew page shows; the other fields are the hex map's, to put the token back. No row means **aboard the flagship**. Players move their own characters; the GM on duty and the owner move anyone. Shown on roster cards, in each sheet (with a typed **Set** and **Back aboard**) and in **Who's where** on the Ship & AI tab.
+- **`ship_schematics`**: one deck plan per ship asset, in the hex map's own JSON (up to 2 MB). Readable when its ship is; editable by any login for a shared ship, by the GM on duty and the owner for a GM-only one.
+- **`assets/crewlink.js`** gives the hex map `window.OTWCrew`: `ready`, `characters()`, `positions()`, `setPosition(id, place)`, `clearPosition(id)`, `ship(assetId)`, `saveShip(assetId, json)`, `onChange(callback)`, `refresh()`. The website build of `starmap/hex.html` loads it (`tools/build_all.py`); the artifact and the offline edition don't, and the hex map then works as before.
+- **Hex map side** (ship mode at `starmap/hex.html#ship-<assetId>`, tokens linked to sheets, players moving their own): handed to the hex map chat on 2026-12-06. Until it is on the website, the **Ship schematic** buttons say so; set `SHIP_MODE` to `true` in `crew/index.html` once it is.
+
 ## Parameter register
 
 | Parameter | Value | Source | Role |
@@ -102,3 +109,10 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 | Memorial contents | name, High Score, what killed them | Warden's Operations Manual, "Make every death count" (referenced, not quoted) | Memorial tab |
 | Bankruptcy Save | owner-operator company's yearly or quarterly roll, starts at 2d10+10 | Shipbreaker's Toolkit p. 41 (referenced, not quoted) | Company profile field; typed in by the crew |
 | Word lists | service history kinds, memory types, log entry types | Choice (campaign) | `HKINDS`, `FTYPES`, `LTYPES` in `crew/index.html` |
+| Location refresh for the hex map | every 10 s while something listens | Choice: fast enough to follow a session, light on the free plan | `POLL_MS` in `assets/crewlink.js` |
+| Default location | aboard the flagship (the company's flagship, else the first ship not Lost) | The user, 2026-12-06 | `locOf()` in `crew/index.html` |
+| Who moves tokens | players their own characters; the GM on duty and the owner anyone | The user, 2026-12-06 | `crew_positions` rules; `canMove` |
+| Position size cap | 8 KB | Choice: a token's place is a few hundred bytes | `crew_positions.place` check |
+| Schematic size cap | 2 MB | Choice: the vault's hex worlds total about 1.6 MB for every planet (measured 2026-12-05); one ship is far smaller | `ship_schematics.data` check |
+| Typed location length | 200 characters | Choice | Set button on a sheet |
+| Ship mode switch | `SHIP_MODE` false until the hex map's ship mode is live | Choice | `crew/index.html` |

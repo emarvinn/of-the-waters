@@ -335,3 +335,61 @@ create or replace function public.crew_players() returns table (id uuid, usernam
   as $$ select distinct u.id, split_part(u.email, '@', 1) from auth.users u join public.characters c on c.player = u.id order by 2 $$;
 revoke execute on function public.crew_players() from public, anon;
 grant execute on function public.crew_players() to authenticated;
+
+-- ============ Crew positions and ship schematics (the hex map link; assets/crewlink.js) ============
+-- crew_positions: where each crew member is, one row per character sheet. Written by the hex map when a linked token is
+-- placed or moved (or typed on the Crew page). place = {where:'ship'|'world'|'note', label, ...}; label is what the Crew page
+-- shows. No row = aboard the company's flagship (the Crew page's default).
+create table if not exists public.crew_positions (
+  -- the sheet it belongs to; deleting the sheet deletes its position (FOREIGN KEY ... ON DELETE CASCADE).
+  character_id uuid primary key references public.characters (id) on delete cascade,
+  -- the position (8 KB is far more than a token's place needs).
+  place jsonb not null check (pg_column_size(place) <= 8192),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+alter table public.crew_positions enable row level security;
+revoke all on public.crew_positions from anon;
+grant select, insert, update, delete on public.crew_positions to authenticated;
+-- stamp updated_at / updated_by (the same trigger function as the sheets).
+drop trigger if exists crew_positions_touch on public.crew_positions;
+create trigger crew_positions_touch before insert or update on public.crew_positions for each row execute function public.touch_character();
+-- plays(character): the signed-in account plays this character (a security definer helper so the rules can look at characters).
+create or replace function public.plays(c uuid) returns boolean
+  language sql stable security definer set search_path = ''
+  as $$ select exists (select 1 from public.characters where id = c and player = (select auth.uid())) $$;
+revoke execute on function public.plays(uuid) from public, anon;
+grant execute on function public.plays(uuid) to authenticated;
+drop policy if exists "crew_positions: read" on public.crew_positions;
+-- every login can see where everyone is.
+create policy "crew_positions: read" on public.crew_positions for select to authenticated using (true);
+drop policy if exists "crew_positions: move" on public.crew_positions;
+-- players move their own characters; the GM on duty and the owner move anyone (the user's rule, 2026-12-06).
+create policy "crew_positions: move" on public.crew_positions for all to authenticated
+  using ((select public.plays(character_id)) or (select public.is_gm()) or (select public.is_owner()))
+  with check ((select public.plays(character_id)) or (select public.is_gm()) or (select public.is_owner()));
+
+-- ship_schematics: a ship's deck plan, drawn with the hex map's schematic tools in ship mode, one per ship asset.
+-- data is the hex map's own JSON; the website only stores it.
+create table if not exists public.ship_schematics (
+  -- the ship (a crew_records asset); deleting the asset deletes its schematic.
+  asset_id uuid primary key references public.crew_records (id) on delete cascade,
+  -- capped at 2 MB (choice: a whole planet's hex sheets run about 0.5 MB; one ship is far smaller).
+  data jsonb not null check (pg_column_size(data) <= 2097152),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+alter table public.ship_schematics enable row level security;
+revoke all on public.ship_schematics from anon;
+grant select, insert, update, delete on public.ship_schematics to authenticated;
+drop trigger if exists ship_schematics_touch on public.ship_schematics;
+create trigger ship_schematics_touch before insert or update on public.ship_schematics for each row execute function public.touch_character();
+drop policy if exists "ship_schematics: read" on public.ship_schematics;
+-- readable when its ship is (the crew_records rules apply inside this check, so a GM-only ship's plan stays GM-only).
+create policy "ship_schematics: read" on public.ship_schematics for select to authenticated
+  using (exists (select 1 from public.crew_records r where r.id = asset_id));
+drop policy if exists "ship_schematics: edit" on public.ship_schematics;
+-- the crew's ships are shared property: any login can draw a ship that isn't GM only; the GM on duty and the owner, any.
+create policy "ship_schematics: edit" on public.ship_schematics for all to authenticated
+  using (exists (select 1 from public.crew_records r where r.id = asset_id and r.kind = 'asset' and (not r.gm_only or (select public.is_gm()) or (select public.is_owner()))))
+  with check (exists (select 1 from public.crew_records r where r.id = asset_id and r.kind = 'asset' and (not r.gm_only or (select public.is_gm()) or (select public.is_owner()))));
