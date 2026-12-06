@@ -708,9 +708,9 @@ document.addEventListener('DOMContentLoaded',function(){
   // ---- crew locations: crew_positions rows, written by the hex map (assets/crewlink.js) when a linked token moves, or typed here.
   // pos = {characterId: row}; no row = aboard the flagship.
   var pos={};
-  // SHIP_MODE: whether the hex map can open a ship's schematic (starmap/hex.html#ship-<assetId>). Handed to the hex map chat
-  // on 2026-12-06; set to true once its ship mode is on the website.
-  var SHIP_MODE=false;
+  // SHIP_MODE: whether the hex map can open a ship's schematic (starmap/hex.html#ship-<assetId>). Live on the website since
+  // commit 138d38f (hex map chat, 2026-12-06).
+  var SHIP_MODE=true;
   function rowOf(id){return rows.filter(function(r){return r.id===id;})[0];}
   // locOf(id): the location line; canMove(r): players move their own, the GM on duty and the owner anyone (as the rules).
   function locOf(id){var p=pos[id],s=flagship();return p&&p.place&&p.place.label?p.place.label:'Aboard '+(s?(s.data||{}).name||'the ship':'the ship');}
@@ -745,6 +745,8 @@ document.addEventListener('DOMContentLoaded',function(){
   document.addEventListener('crew-assets',function(e){assets=e.detail.assets||[];drawCompany(false);drawShip(false);if(!ed.ai)drawAI(false);paintLoc();});
   // refresh every 15 seconds while nothing here is unsaved; reload on log in / out (and pick the default tab if none was linked).
   setInterval(function(){if(!KINDS.some(function(k){return ed[k]&&ed[k].dirty;})&&!document.hidden)load();},15000);
+  // and at once when this tab comes back into view (for example after moving crew in the hex map's tab; visibilitychange, MDN).
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&!KINDS.some(function(k){return ed[k]&&ed[k].dirty;}))load();});
   document.addEventListener('otw-auth',function(){var u=A.user();if((u&&u.id)!==(user&&user.id))KINDS.forEach(function(k){ed[k]=null;});if(!location.hash)tab('');load();});
   load();
   window.addEventListener('beforeunload',function(e){if(KINDS.some(function(k){return ed[k]&&ed[k].dirty;})){e.preventDefault();e.returnValue='';}});

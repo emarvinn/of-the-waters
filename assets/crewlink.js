@@ -43,6 +43,10 @@
   function positions(){return JSON.parse(JSON.stringify(pos));}
   // poll for other devices' moves while something is listening and the page is visible.
   function poll(){clearInterval(pollT);pollT=setInterval(function(){if(subs.length&&!document.hidden)refresh();},POLL_MS);}
+  // and at once when the tab comes back into view or regains focus, so moves made elsewhere show without waiting
+  // (visibilitychange and focus events, MDN).
+  function back(){if(subs.length&&!document.hidden)refresh();}
+  document.addEventListener('visibilitychange',back);window.addEventListener('focus',back);
   window.OTWCrew={
     // ready: resolves to {user: {id, username} or null, gm, owner} once the login is known.
     ready:ready,

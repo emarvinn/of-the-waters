@@ -70,7 +70,7 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 - **`crew_positions`**: where each crew member is, one row per character sheet: `place` = `{where: 'ship' | 'world' | 'note', label, ...}`. `label` is the line the Crew page shows; the other fields are the hex map's, to put the token back. No row means **aboard the flagship**. Players move their own characters; the GM on duty and the owner move anyone. Shown on roster cards, in each sheet (with a typed **Set** and **Back aboard**) and in **Who's where** on the Ship & AI tab.
 - **`ship_schematics`**: one deck plan per ship asset, in the hex map's own JSON (up to 2 MB). Readable when its ship is; editable by any login for a shared ship, by the GM on duty and the owner for a GM-only one.
 - **`assets/crewlink.js`** gives the hex map `window.OTWCrew`: `ready`, `characters()`, `positions()`, `setPosition(id, place)`, `clearPosition(id)`, `ship(assetId)`, `saveShip(assetId, json)`, `onChange(callback)`, `refresh()`. The website build of `starmap/hex.html` loads it (`tools/build_all.py`); the artifact and the offline edition don't, and the hex map then works as before.
-- **Hex map side** (ship mode at `starmap/hex.html#ship-<assetId>`, tokens linked to sheets, players moving their own): handed to the hex map chat on 2026-12-06. Until it is on the website, the **Ship schematic** buttons say so; set `SHIP_MODE` to `true` in `crew/index.html` once it is.
+- **Hex map side** (ship mode at `starmap/hex.html#ship-<assetId>`, tokens linked to sheets, players moving their own): built by the hex map chat, live since commit 138d38f. Schematics are saved as `{kind:'otwship', v:1, ob, type, maps}` (crew markers are never stored in them); places are `{where:'ship', asset, lvl, k, pk?, label}` or `{where:'world', sys, bid, lvl, la, lo, label}` (latitude and longitude in radians). The **Ship schematic** buttons open it (`SHIP_MODE` in `crew/index.html`).
 
 ## Parameter register
 
@@ -115,4 +115,4 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 | Position size cap | 8 KB | Choice: a token's place is a few hundred bytes | `crew_positions.place` check |
 | Schematic size cap | 2 MB | Choice: the vault's hex worlds total about 1.6 MB for every planet (measured 2026-12-05); one ship is far smaller | `ship_schematics.data` check |
 | Typed location length | 200 characters | Choice | Set button on a sheet |
-| Ship mode switch | `SHIP_MODE` false until the hex map's ship mode is live | Choice | `crew/index.html` |
+| Ship mode switch | `SHIP_MODE` true (hex map ship mode live since 138d38f) | Hex map chat, 2026-12-06 | `crew/index.html` |
