@@ -277,3 +277,45 @@ create or replace function public.player_names() returns table (id uuid, usernam
   as $$ select u.id, split_part(u.email, '@', 1) from auth.users u where public.is_gm() or public.is_owner() order by 2 $$;
 revoke execute on function public.player_names() from public, anon;
 grant execute on function public.player_names() to authenticated;
+
+-- ---------------------------------------------------------------- crew assets and NPCs (the Crew page)
+-- crew_records: shared crew assets (kind 'asset': ship, warrants, contracts, land, investments...) and NPC profiles (kind 'npc').
+create table if not exists public.crew_records (
+  id uuid primary key default gen_random_uuid(),
+  -- 'asset' or 'npc'.
+  kind text not null check (kind in ('asset', 'npc')),
+  -- the record itself as JSON; capped at 100 KB.
+  data jsonb not null default '{}'::jsonb check (octet_length(data::text) < 100000),
+  -- true hides the whole record from players (only GMs on duty and the owner may set it or see it).
+  gm_only boolean not null default false,
+  -- who added it (filled in from the session).
+  created_by uuid default auth.uid() references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+alter table public.crew_records enable row level security;
+revoke all on public.crew_records from anon;
+grant select, insert, update, delete on public.crew_records to authenticated;
+-- the same stamping trigger as the character sheets (touch_character sets updated_at and updated_by).
+drop trigger if exists crew_records_touch on public.crew_records;
+create trigger crew_records_touch before insert or update on public.crew_records for each row execute function public.touch_character();
+
+drop policy if exists "crew_records: read" on public.crew_records;
+-- logged-in accounts read everything except GM-only records, which only the GM on duty and the owner see.
+create policy "crew_records: read" on public.crew_records for select to authenticated
+  using (not gm_only or (select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "crew_records: add" on public.crew_records;
+-- anyone logged in may add a record as themselves; only the GM on duty or the owner may add a GM-only one.
+create policy "crew_records: add" on public.crew_records for insert to authenticated
+  with check (created_by = (select auth.uid()) and (not gm_only or (select public.is_gm()) or (select public.is_owner())));
+drop policy if exists "crew_records: edit" on public.crew_records;
+-- assets are shared crew property: any logged-in account may update them; NPCs: whoever added them, the GM on duty, the owner.
+-- GM-only stays the GM's and owner's to set.
+create policy "crew_records: edit" on public.crew_records for update to authenticated
+  using (kind = 'asset' and not gm_only or created_by = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()))
+  with check (not gm_only or (select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "crew_records: delete" on public.crew_records;
+-- deleting: whoever added it, the GM on duty, or the owner.
+create policy "crew_records: delete" on public.crew_records for delete to authenticated
+  using (created_by = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()));

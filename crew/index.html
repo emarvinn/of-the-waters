@@ -64,11 +64,28 @@ title: Crew
 .btn2{font:500 13px/1 var(--f-body);color:var(--fg);background:transparent;border:1px solid var(--rule-hi);border-radius:4px;padding:9px 14px;cursor:pointer}
 .btn2.pri{color:var(--void);background:var(--warm);border-color:var(--warm)}
 .ref{font:12px var(--f-mono);color:var(--faint)}
+/* assets and NPCs */
+.recs{margin-top:56px}
+.sec{font-size:clamp(26px,4vw,36px);margin:0}
+.reclist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px;margin-top:16px}
+.rec{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:5px;padding:12px 14px;border:1px solid var(--rule);border-radius:6px;background:var(--panel)}
+.rec:hover,.rec[aria-current]{border-color:var(--accent)}
+.rec b{font:700 16px/1.2 var(--f-display);letter-spacing:.03em}
+.rec .meta{font:500 11px/1.4 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.rec .sum{font-size:13px;color:var(--dim);line-height:1.4}
+.rec.gone{opacity:.55}
+.gmo{font:600 10px/1 var(--f-mono);letter-spacing:.1em;color:var(--void);background:var(--warm);border-radius:3px;padding:3px 5px}
+.sheet.small{border-color:var(--accent);margin-top:14px}
+.sheet.small h2{color:var(--accent)}
 </style>
 <div class="cr-head"><div><div class="eyebrow">Of the Waters</div><h1>Crew</h1></div><span class="sp"></span><button class="btn2 pri" type="button" id="crNew" hidden>New character</button></div>
 <p class="cr-note" id="crState">Loading the crew…</p>
 <div class="roster" id="crRoster"></div>
 <div id="crSheet"></div>
+<section class="recs" id="assets" aria-labelledby="asH"><div class="cr-head"><h2 id="asH" class="sec">Crew assets</h2><span class="sp"></span><button class="btn2 pri" type="button" id="asNew" hidden>Add asset</button></div>
+<p class="cr-note" id="asNote"></p><div class="reclist" id="asList"></div><div id="asEdit"></div></section>
+<section class="recs" id="npcs" aria-labelledby="npH"><div class="cr-head"><h2 id="npH" class="sec">NPCs</h2><span class="sp"></span><button class="btn2 pri" type="button" id="npNew" hidden>Add NPC</button></div>
+<p class="cr-note" id="npNote"></p><div class="reclist" id="npList"></div><div id="npEdit"></div></section>
 <script>
 // The site's login script (assets/auth.js) loads at the end of the page, after this one, so everything below waits for
 // DOMContentLoaded (MDN), by which time window.OTWAuth exists. The function keeps these names out of the global scope.
@@ -223,5 +240,107 @@ document.addEventListener('DOMContentLoaded',function(){
   load();
   // warn before leaving with unsaved changes (beforeunload, MDN).
   window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue='';}});
+});
+</script>
+<script>
+// Crew assets and NPCs (table crew_records, rules in supabase/setup.sql). Waits for the site login like the script above.
+document.addEventListener('DOMContentLoaded',function(){
+  // A = the shared login (assets/auth.js); sb = its client; user = signed-in account; owner = site manager.
+  var A=window.OTWAuth,sb=null,user=null,owner=false,recs=[],players=[];
+  // asset types and statuses (campaign choice; ship fields follow the Shipbreaker's Toolkit ship stats, SBT p. 6, by name only).
+  var ATYPES=['Ship','Vehicle','Warrant','Contract','Land holding','Investment','Loan or debt','Equipment cache','Other'];
+  var ASTATUS=['Active','Pending','Completed','Expired','Lost','Paid off'];
+  // NPC standings toward the crew and statuses; contractor-style quick stats follow the PSG contractor rules (pp. 40-41), by name only.
+  var STANDING=['Ally','Friend','Family','Romantic','Neutral','Wary','Rival','Hostile','Owes the crew','Owed by the crew'];
+  var NSTATUS=['Alive','Missing','Dead','Promoted to crew'];
+  // ed = which record is open in each section: {kind, rec (copy), dirty}.
+  var ed={asset:null,npc:null},saveT={asset:0,npc:0};
+  // elements per section.
+  var E={asset:{list:'asList',edit:'asEdit',note:'asNote',add:'asNew'},npc:{list:'npList',edit:'npEdit',note:'npNote',add:'npNew'}};
+  function $(id){return document.getElementById(id);}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // gmish(): the GM on duty or the owner (may see and set GM-only records, edit any record, promote NPCs).
+  function gmish(){return !!(A.gm()||owner);}
+  // canEdit(r): assets are shared (any login unless GM-only); NPCs: whoever added them, or gmish (the rules say the same).
+  function canEdit(r){return !!(user&&r&&(gmish()||(r.kind==='asset'&&!r.gm_only)||r.created_by===user.id||!r.id));}
+  // load(): logged-in accounts get the records the rules allow; visitors get nothing.
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user){recs=[];return;}
+      return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);return gmish()?sb.rpc('player_names').then(function(p){players=p.data||[];}):null;})
+        .then(function(){return sb.from('crew_records').select('id,kind,data,gm_only,created_by,updated_at,updated_by').order('created_at');}).then(function(x){if(x.error)throw x.error;recs=x.data||[];});
+    }).then(function(){draw('asset');draw('npc');}).catch(function(e){$('asNote').textContent=$('npNote').textContent='Could not load ('+(e.message||e)+').';});}
+  // draw(kind): the cards for one section, and its editor.
+  function draw(kind){var el=E[kind],list=recs.filter(function(r){return r.kind===kind;});
+    $(el.add).hidden=!user;
+    $(el.note).innerHTML=!user?'<a href="#" data-login>Log in</a> to see '+(kind==='asset'?'the crew\'s ship, contracts and holdings.':'the people the crew has met.')
+      :kind==='asset'?'Ships, vehicles, warrants, contracts, land, investments and debts the crew holds. Anyone in the crew can update them.'
+      :'People the crew has met. Players can add the ones they meet; the GM can mark some GM only'+(gmish()?' and promote an NPC to crew when a player needs a new character.':'.');
+    var li=$(el.note).querySelector('[data-login]');if(li)li.onclick=function(e){e.preventDefault();A.open();};
+    $(el.list).innerHTML=list.map(function(r){var d=r.data||{},gone=kind==='npc'?(d.status==='Dead'||d.status==='Promoted to crew'):(d.status==='Lost'||d.status==='Expired'||d.status==='Paid off'||d.status==='Completed');
+      return '<button type="button" class="rec'+(gone?' gone':'')+'" data-id="'+esc(r.id)+'"'+(ed[kind]&&ed[kind].rec.id===r.id?' aria-current="true"':'')+'><b>'+esc(d.name||'(unnamed)')+(r.gm_only?' <span class="gmo">GM ONLY</span>':'')+'</b>'+
+        '<span class="meta">'+esc(kind==='asset'?[d.type,d.status,d.value?d.value+'cr':''].filter(Boolean).join(' · '):[d.occupation,d.standing,d.status].filter(Boolean).join(' · '))+'</span>'+
+        (d.summary||d.notes?'<span class="sum">'+esc(String(d.summary||d.notes).slice(0,140))+'</span>':'')+'</button>';}).join('')||(user?'<p class="cr-note">None yet.</p>':'');
+    $(el.list).querySelectorAll('.rec').forEach(function(b){b.onclick=function(){var r=recs.filter(function(x){return x.id===b.dataset.id;})[0];if(!r)return;
+      if(ed[kind]&&ed[kind].dirty&&!confirm('Leave with unsaved changes?'))return;ed[kind]={rec:JSON.parse(JSON.stringify(r)),dirty:false,msg:''};form(kind);draw(kind);};});
+    }
+  // field helpers: text input, select, textarea, each bound to data[k].
+  function inp(k,label,cls,ph){var d=ed.cur.rec.data;return '<label class="'+(cls||'grow')+'">'+label+'<input data-k="'+k+'" value="'+esc(d[k])+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+'></label>';}
+  function opt(k,label,opts,cls){var v=ed.cur.rec.data[k]||opts[0];if(opts.indexOf(v)<0)opts=opts.concat([v]);return '<label class="'+(cls||'w120')+'">'+label+'<select data-k="'+k+'">'+opts.map(function(o){return '<option'+(o===v?' selected':'')+'>'+esc(o)+'</option>';}).join('')+'</select></label>';}
+  function txt(k,label){return '<label class="grow">'+label+'<textarea data-k="'+k+'">'+esc(ed.cur.rec.data[k])+'</textarea></label>';}
+  // form(kind): the editor for the open record.
+  function form(kind){var box=$(E[kind].edit),o=ed[kind];if(!o){box.innerHTML='';return;}ed.cur=o;var r=o.rec,d=r.data,can=canEdit(r),h='<section class="sheet small">';
+    if(kind==='asset'){h+='<h2>Crew asset</h2><div class="row">'+inp('name','Name','grow')+opt('type','Type',ATYPES.slice())+opt('status','Status',ASTATUS.slice())+inp('value','Value (cr)','w120')+'</div>'+
+      '<div class="row">'+inp('holder','Held by','grow','The crew, or a crew member')+inp('location','Where','grow')+inp('due','Due / expires','w120')+'</div>';
+      if((d.type||'Ship')==='Ship')h+='<h2>Ship</h2><div class="row">'+inp('shipClass','Class (0–V)','w90')+inp('thrusters','Thrusters','w90')+inp('battle','Battle','w90')+inp('systems','Systems','w90')+inp('hull','Hull','w90')+inp('mdmg','MDMG','w90')+inp('fuel','Fuel','w90')+inp('warpCores','Warp cores','w90')+inp('crewCap','Crew capacity','w90')+'</div><p class="ref">Ship stats as in the Shipbreaker\'s Toolkit (pp. 6, 30–35).</p>';
+      h+=inp('summary','One-line summary','grow')+txt('notes','Terms, history, upgrades, repairs');}
+    else{h+='<h2>NPC</h2><div class="row">'+inp('name','Name','grow')+inp('pronouns','Pronouns','w120')+inp('occupation','Occupation','grow')+inp('affiliation','Faction / employer','grow')+'</div>'+
+      '<div class="row">'+opt('standing','Standing with the crew',STANDING.slice(),'grow')+opt('status','Status',NSTATUS.slice())+inp('location','Last seen','grow')+'</div>'+
+      '<h2>Quick stats</h2><div class="row">'+inp('combat','Combat','w90')+inp('instinct','Instinct','w90')+inp('wounds','Wounds','w90')+inp('woundsMax','Max Wounds','w90')+inp('loyalty','Loyalty','w90')+inp('salary','Salary','w120')+'</div><p class="ref">Contractor-style stats (PSG pp. 40–41): Combat, Instinct, Max Wounds, and Loyalty if hired.</p>'+
+      inp('motivation','Motivation','grow')+inp('summary','One-line description','grow')+txt('notes','Notes, history with the crew');}
+    if(gmish())h+='<label class="chk"><input type="checkbox" data-gm'+(r.gm_only?' checked':'')+'> GM only (hidden from players)</label>';
+    h+='<div class="bar"><span>'+(can?(o.dirty?'Unsaved changes':'Saved')+(r.updated_by?' · last saved by '+esc(r.updated_by.replace(/_gm$/i,'_GM')):''):'Read only')+'</span>'+(o.msg?'<span class="'+(o.ok?'ok':'err')+'">'+esc(o.msg)+'</span>':'')+'<span class="sp"></span>'+
+      (kind==='npc'&&gmish()&&r.id&&d.status!=='Promoted to crew'?'<button class="btn2" type="button" data-promote>Promote to crew</button>':'')+
+      (r.id&&user&&(r.created_by===user.id||gmish())?'<button class="btn2" type="button" data-del>Delete</button>':'')+'<button class="btn2" type="button" data-close>Close</button>'+(can?'<button class="btn2 pri" type="button" data-save>Save</button>':'')+'</div></section>';
+    box.innerHTML=h;
+    box.querySelectorAll('input,select,textarea').forEach(function(el){if(!can)el.disabled=true;});
+    box.querySelectorAll('[data-k]').forEach(function(el){el.oninput=el.onchange=function(){d[el.dataset.k]=el.value;touch(kind,el.dataset.k==='type');};});
+    var g=box.querySelector('[data-gm]');if(g){g.disabled=!can;g.onchange=function(){r.gm_only=g.checked;touch(kind);};}
+    box.querySelector('[data-close]').onclick=function(){if(o.dirty&&!confirm('Close with unsaved changes?'))return;ed[kind]=null;form(kind);draw(kind);};
+    var s=box.querySelector('[data-save]');if(s)s.onclick=function(){save(kind);};
+    var x=box.querySelector('[data-del]');if(x)x.onclick=function(){if(!confirm('Delete '+(d.name||'this')+'? This cannot be undone.'))return;
+      sb.from('crew_records').delete().eq('id',r.id).then(function(q){if(q.error)throw q.error;recs=recs.filter(function(z){return z.id!==r.id;});ed[kind]=null;form(kind);draw(kind);}).catch(function(e){o.msg='Could not delete: '+(e.message||e);o.ok=false;form(kind);});};
+    var pr=box.querySelector('[data-promote]');if(pr)pr.onclick=function(){promote(r);};}
+  // touch(kind, redraw): unsaved; autosave 2 s after the last change.
+  function touch(kind,redraw){var o=ed[kind];o.dirty=true;o.msg='';clearTimeout(saveT[kind]);saveT[kind]=setTimeout(function(){save(kind);},2000);
+    if(redraw)form(kind);else{var b=$(E[kind].edit).querySelector('.bar span');if(b)b.textContent='Unsaved changes';}}
+  // save(kind): insert a new record, or update an existing one only if nobody saved in between (updated_at unchanged).
+  function save(kind){var o=ed[kind];clearTimeout(saveT[kind]);if(!o||!canEdit(o.rec))return Promise.resolve();var r=o.rec;
+    var q=r.id?sb.from('crew_records').update({data:r.data,gm_only:!!r.gm_only}).eq('id',r.id).eq('updated_at',r.updated_at).select('id,kind,data,gm_only,created_by,updated_at,updated_by')
+      :sb.from('crew_records').insert({kind:kind,data:r.data,gm_only:!!r.gm_only,created_by:user.id}).select('id,kind,data,gm_only,created_by,updated_at,updated_by');
+    return q.then(function(x){if(x.error)throw x.error;if(!x.data||!x.data.length){o.msg='Someone else saved this a moment ago. Close and reopen it to see their version.';o.ok=false;form(kind);return;}
+        var n=x.data[0];r.id=n.id;r.created_by=n.created_by;r.updated_at=n.updated_at;r.updated_by=n.updated_by;o.dirty=false;
+        var i=recs.findIndex(function(z){return z.id===n.id;});if(i>=0)recs[i]=JSON.parse(JSON.stringify(r));else recs.push(JSON.parse(JSON.stringify(r)));
+        var b=$(E[kind].edit).querySelector('.bar span');if(b)b.textContent='Saved';draw(kind);})
+      .catch(function(e){o.msg='Could not save: '+(e.message||e);o.ok=false;form(kind);});}
+  // promote(npc): creates a crew sheet from the NPC for a chosen player (characters table; the GM on duty or the owner),
+  // then marks the NPC "Promoted to crew". Per the PSG (pp. 40-41) a contractor becoming a player character rolls Stats as
+  // normal and re-rolls Combat, so only identity and notes are carried over.
+  function promote(r){var d=r.data;if(!players.length){alert('No player accounts found.');return;}
+    var names=players.map(function(p){return p.username;}).filter(function(u){return !/_gm$/i.test(u);});
+    var who=prompt('Promote '+(d.name||'this NPC')+' to crew for which player? Type their username:\n'+names.join(', '));if(!who)return;
+    var p=players.filter(function(x){return x.username.toLowerCase()===who.trim().toLowerCase();})[0];if(!p){alert('No player called '+who+'.');return;}
+    var sheet={name:d.name||'',pronouns:d.pronouns||'',class:'Teamster',role:d.occupation||'',status:'Active',cause:'',highScore:'0',str:'',spd:'',int:'',cmb:'',san:'',fear:'',body:'',hp:'',hpMax:'',wounds:'0',woundsMax:'2',stress:'2',stressMin:'2',
+      armor:'',ap:'',credits:'',trauma:'',skills:{},conditions:[],conditionsOther:'',weapons:[],gear:[],trinket:'',patch:'',relations:[],
+      notes:['Promoted from NPC.',d.summary,d.motivation?'Motivation: '+d.motivation:'',d.notes,'Roll Stats as normal and re-roll Combat (PSG pp. 40–41); choose a class.'].filter(Boolean).join('\n\n')};
+    sb.from('characters').insert({player:p.id,data:sheet}).select('id').then(function(x){if(x.error)throw x.error;d.status='Promoted to crew';d.characterId=x.data[0].id;ed.npc={rec:r,dirty:true,msg:''};return save('npc');})
+      .then(function(){alert((d.name||'The NPC')+' is now on the crew roster for '+p.username+'. Their sheet is ready to fill in.');location.reload();})
+      .catch(function(e){alert('Could not promote: '+(e.message||e));});}
+  // New: an empty record in either section.
+  $('asNew').onclick=function(){ed.asset={rec:{id:null,kind:'asset',data:{type:'Ship',status:'Active'},gm_only:false},dirty:true,msg:''};form('asset');};
+  $('npNew').onclick=function(){ed.npc={rec:{id:null,kind:'npc',data:{standing:'Neutral',status:'Alive'},gm_only:false},dirty:true,msg:''};form('npc');};
+  // refresh every 15 s while nothing is being edited; reload on log in / out.
+  setInterval(function(){if(!(ed.asset&&ed.asset.dirty)&&!(ed.npc&&ed.npc.dirty)&&!document.hidden)load();},15000);
+  document.addEventListener('otw-auth',function(){ed.asset=ed.npc=null;form('asset');form('npc');load();});
+  load();
 });
 </script>
