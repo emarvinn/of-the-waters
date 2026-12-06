@@ -107,9 +107,33 @@ window.OFFLINE_EDITION=true;
     function lib(){if(sb)return Promise.resolve(sb);return new Promise(function(res,rej){var s=document.createElement('script');s.src=LIB;
       s.onload=function(){sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{storageKey:'otw-gm-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});res(sb);};
       s.onerror=function(){rej(new Error('Could not load the login library from the website. The queue needs an internet connection.'));};document.head.appendChild(s);});}
-    // who(): reads the session, checks the gm table (the rules show each account only its own gm row), and loads pending rows if GM.
+    // who(): reads the session, checks the owner table (the rules show each account only its own owner row), and loads pending rows if owner.
+    //        (isGM here means "is the site manager": the queue and publishing are the owner's alone.)
     function who(){return lib().then(function(c){return c.auth.getSession();}).then(function(r){gmUser=r.data&&r.data.session?r.data.session.user:null;if(!gmUser){isGM=false;return;}
-      return sb.from('gm').select('user_id').then(function(g){isGM=!!(g.data&&g.data.length);return isGM?pending():null;});});}
+      return sb.from('owner').select('user_id').then(function(g){isGM=!!(g.data&&g.data.length);return isGM?pending():null;});});}
+    // MAT: this page's material name in Supabase (the chronology page or the starmap), from its storage key.
+    var MAT=/chrono/i.test(KEY)?'chronology':'starmap';
+    // parts(obj): splits { collection: { id: doc } } into pieces of about PART_BYTES each, so no single request gets too large.
+    var PART_BYTES=400000;
+    function parts(obj){var out=[],cur={},size=0;Object.keys(obj).forEach(function(c){Object.keys(obj[c]||{}).forEach(function(id){var s=JSON.stringify(obj[c][id]).length;
+        if(size&&size+s>PART_BYTES){out.push(cur);cur={};size=0;}(cur[c]||(cur[c]={}))[id]=obj[c][id];size+=s;});});if(size||!out.length)out.push(cur);return out;}
+    // put(key,obj): uploads the pieces (upsert = insert or replace, keyed on key+part; supabase-js docs), then deletes any old pieces beyond the new count.
+    function put(key,obj){var ps=parts(obj),now=new Date().toISOString();
+      return sb.from('gm_material').upsert(ps.map(function(d,i){return {key:key,part:i,data:d,updated_at:now};}),{onConflict:'key,part'})
+        .then(function(r){if(r.error)throw r.error;return sb.from('gm_material').delete().eq('key',key).gte('part',ps.length);})
+        .then(function(r){if(r.error)throw r.error;return ps.length;});}
+    // gmDocs(): reads every Markdown file under the vault folder data/gm-docs, sub-folders included, into { docs: { "Folder/Sub/File.md": { title, md } } }
+    //          (File System Access API: getDirectoryHandle, entries, getFile; MDN). The folder path becomes the document's group on the website.
+    function gmDocs(){if(!dir)return Promise.resolve(null);var o={};
+      // walk(d,prefix): for await...of goes through a folder's entries (MDN: for await...of); folders are walked in turn, .md files are read as text.
+      async function walk(d,prefix){for await (var [name,h] of d.entries()){if(h.kind==='directory'){await walk(h,prefix+name+'/');continue;}
+          if(!/\.md$/i.test(name))continue;var md=await (await h.getFile()).text();var m=md.match(/^#\s+(.+)$/m);o[prefix+name]={title:m?m[1].trim():name.replace(/\.md$/i,''),md:md};}}
+      return dir.getDirectoryHandle('data').then(function(d){return d.getDirectoryHandle('gm-docs');}).then(function(d){return walk(d,'');}).then(function(){return {docs:o};}).catch(function(){return null;});}
+    // publish(): sends this page's full data (all(), GM-only notes included) and, from the starmap page, the GM documents; only the owner's login is allowed to (gm_material rules).
+    function publish(){qmsg='Publishing…';draw();var data=all(),n0=0;
+      return put(MAT,data).then(function(n){n0=n;return MAT==='starmap'?gmDocs():null;}).then(function(docs){
+          if(!docs)return null;return put('docs',docs).then(function(){return Object.keys(docs.docs).length;});})
+        .then(function(nd){qmsg='Published the '+MAT+' GM view ('+n0+' part'+(n0===1?'':'s')+')'+(nd==null?(MAT==='starmap'?'. GM documents were not sent: connect the vault folder first.':'.'):' and '+nd+' GM document'+(nd===1?'':'s')+'.');});}
     // pending(): the queue, oldest first (supabase-js select/eq/order).
     function pending(){return sb.from('proposals').select('id,created_at,author_name,author_email,payload').eq('status','pending').order('created_at',{ascending:true}).then(function(r){if(r.error)throw r.error;rows=r.data||[];});}
     // mark(): sets a submission's status (reviewed or dismissed) and the time; only the GM's login is allowed to (update policy in setup.sql).
@@ -120,10 +144,11 @@ window.OFFLINE_EDITION=true;
     // n(): how many changes a submission holds.
     function n(p){return p&&Array.isArray(p.changes)?p.changes.length:0;}
     // draw(): fills the dialog: login form, not-GM notice, or the queue.
-    function draw(){var h='<div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">Player queue</b><span style="flex:1"></span><button type="button" data-q="x">Close</button></div>';
-      if(!gmUser)h+='<p>Sign in with your GM account (the one listed in the gm table).</p><label>Email <input id="qEm" type="email" autocomplete="username"></label><label>Password <input id="qPw" type="password" autocomplete="current-password"></label><div><button type="button" data-q="in">Sign in</button></div>';
-      else if(!isGM)h+='<p>Signed in as '+esc(gmUser.email)+', but that account is not the GM. Add it to the gm table (supabase/README.md).</p><div><button type="button" data-q="out">Sign out</button></div>';
-      else{h+='<p>Signed in as '+esc(gmUser.email)+'. '+(rows.length?rows.length+' waiting, oldest first. Review opens it in Player changes; nothing changes on your map until you apply there.':'Nothing waiting.')+'</p>';
+    function draw(){var h='<div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">Website</b><span style="flex:1"></span><button type="button" data-q="x">Close</button></div>';
+      if(!gmUser)h+='<p>Sign in with your site manager account (the one listed in the owner table).</p><label>Email <input id="qEm" type="email" autocomplete="username"></label><label>Password <input id="qPw" type="password" autocomplete="current-password"></label><div><button type="button" data-q="in">Sign in</button></div>';
+      else if(!isGM)h+='<p>Signed in as '+esc(gmUser.email)+', but that account is not the site manager. Add it to the owner table (supabase/README.md).</p><div><button type="button" data-q="out">Sign out</button></div>';
+      else{h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" data-q="pub">Publish GM view</button><span class="m">Sends this page\'s full map'+(MAT==='starmap'?' and the GM documents (data/gm-docs)':'')+' to GM logins on the website.</span></div>';
+        h+='<p>Signed in as '+esc(gmUser.email)+'. '+(rows.length?rows.length+' waiting, oldest first. Review opens it in Player changes; nothing changes on your map until you apply there.':'Nothing waiting.')+'</p>';
         h+=rows.map(function(r){return '<div style="border-top:1px solid rgba(255,255,255,.14);padding:6px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span style="flex:1;min-width:200px"><b>'+esc(r.author_name||'(no name)')+'</b> · '+esc(r.author_email||'')+'<br><span class="m">'+esc(new Date(r.created_at).toLocaleString())+' · '+n(r.payload)+' change'+(n(r.payload)===1?'':'s')+'</span></span><button type="button" data-q="rv" data-id="'+r.id+'">Review</button><button type="button" data-q="done" data-id="'+r.id+'">Mark reviewed</button><button type="button" data-q="dis" data-id="'+r.id+'">Dismiss</button></div>';}).join('');
         h+='<div style="display:flex;gap:6px"><button type="button" data-q="re">Refresh</button><button type="button" data-q="out">Sign out</button></div>';}
       if(qmsg)h+='<p class="m" role="status">'+esc(qmsg)+'</p>';
@@ -137,6 +162,7 @@ window.OFFLINE_EDITION=true;
           :a==='in'?sb.auth.signInWithPassword({email:qbox.querySelector('#qEm').value.trim(),password:qbox.querySelector('#qPw').value}).then(function(r){if(r.error)throw r.error;return who();})
           :a==='out'?sb.auth.signOut().then(function(){gmUser=null;isGM=false;rows=[];})
           :a==='re'?pending()
+          :a==='pub'?publish()
           :a==='rv'?(review(row.payload),null)
           :a==='done'?mark(id,'reviewed')
           :a==='dis'?(confirm('Dismiss this submission without applying it?')?mark(id,'dismissed'):null):null;
@@ -146,8 +172,9 @@ window.OFFLINE_EDITION=true;
         var st=document.createElement('style');st.textContent='#jesQueue{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;overflow:auto}#jesQueue[hidden]{display:none}#jesQueue>div{width:min(640px,100%);background:rgba(12,16,20,.97);color:#d8dee4;border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:14px;display:flex;flex-direction:column;gap:8px;font:13px/1.4 system-ui,sans-serif}#jesQueue button{font:inherit;color:inherit;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:4px 8px;cursor:pointer}#jesQueue input{font:inherit;color:inherit;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:5px}#jesQueue p{margin:0}#jesQueue .m{opacity:.75}#jesQueue label{display:flex;gap:6px;align-items:center}';document.head.appendChild(st);}
       qbox.hidden=false;qmsg='Connecting…';draw();who().then(function(){qmsg='';draw();}).catch(function(e){qmsg=e.message||String(e);draw();});}
     // adds the "Player queue" button to the data panel, on the starmap page only (where the review panel lives), once the panel exists.
-    var tq=setInterval(function(){if(!box||!document.getElementById('bReview'))return;if(box.querySelector('[data-a=queue]'))return;
-      var b=document.createElement('button');b.type='button';b.dataset.a='queue';b.textContent='Player queue';b.title='Changes players submitted from the website, waiting for your approval';b.onclick=open;box.appendChild(b);},1000);
+    // (on the chronology page there is no review panel, so its button only publishes.)
+    var tq=setInterval(function(){if(!box)return;if(box.querySelector('[data-a=queue]'))return;var rv=!!document.getElementById('bReview');
+      var b=document.createElement('button');b.type='button';b.dataset.a='queue';b.textContent=rv?'Website: queue and publish':'Website: publish';b.title='Players\' submissions waiting for your approval, and publishing the GM view';b.onclick=open;box.appendChild(b);},1000);
   })();
   window.JES_STORE={ready:ready,all:all,exportData:exportData,state:function(){return {vault:vault,msg:vaultMsg,baseMade:baseMade,changes:Object.keys(over).reduce(function(a,c){return a+Object.keys(over[c]).length;},0)};}};
 })();

@@ -1,0 +1,84 @@
+---
+layout: default
+title: GM resources
+---
+<!-- GM resources: the site manager's GM documents, readable only by GM logins (Supabase gm_material, key "docs").
+     The page itself is public, but holds no GM content: everything is fetched after a GM logs in, and the database
+     rules refuse it to anyone else. Line notes: syntax reference, then the line's role. -->
+<style>
+/* two columns on wide screens (the document list, then the open document); one column on phones */
+.gmw{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:760px){.gmw{grid-template-columns:1fr}}
+.gml{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.gml button{all:unset;cursor:pointer;display:block;padding:6px 8px;border-radius:4px;width:100%;box-sizing:border-box}
+.gml button[aria-current]{background:#ffffff14}
+.gml .grp{margin:12px 0 2px;font:600 11px/1.2 'IBM Plex Mono',monospace;letter-spacing:.06em;text-transform:uppercase;opacity:.6}
+.gml .sub{padding-left:10px}
+.gml input{width:100%;box-sizing:border-box;margin-bottom:6px;padding:6px 8px;background:transparent;color:inherit;border:1px solid #ffffff33;border-radius:4px;font:inherit}
+.gmdoc{min-width:0;overflow-wrap:anywhere}
+.gmdoc table{border-collapse:collapse;display:block;overflow-x:auto}
+.gmdoc th,.gmdoc td{border:1px solid #ffffff26;padding:4px 8px;text-align:left}
+.gmnote{opacity:.75}
+</style>
+<div class="eyebrow">GM only</div>
+<h1>GM resources</h1>
+<p class="gmnote" id="gmState">Checking your login…</p>
+<p><a href="../starmap/">Starmap (GM view)</a> · <a href="../chronology/">Chronology (GM view)</a></p>
+<div class="gmw" id="gmWrap" hidden><ul class="gml" id="gmList"></ul><article class="gmdoc" id="gmDoc"></article></div>
+<script src="../assets/vendor/supabase.js"></script>
+<script src="../assets/vendor/marked.umd.js"></script>
+<script>
+// (function(){ ... })() keeps these names out of the page's global scope (MDN: IIFE).
+(function(){
+  // the Supabase project's address and publishable key (parameter register in supabase/README.md); the same login storage key as the starmap, so one login serves both.
+  var sb=supabase.createClient('https://vgkgehmgazgiiqeahnxl.supabase.co','sb_publishable_OjBb_TA0FqV4PYeMVj1Mvw_r17LEibj',{auth:{storageKey:'otw-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+  // the page's elements (MDN: getElementById).
+  var st=document.getElementById('gmState'),wrap=document.getElementById('gmWrap'),list=document.getElementById('gmList'),view=document.getElementById('gmDoc');
+  // esc(): safe text for HTML.
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // marked renders Markdown (marked.parse); raw HTML inside a document is shown as text, not run (renderer.html override, marked docs "Extensibility").
+  marked.use({renderer:{html:function(t){return esc(typeof t==='string'?t:t.text);}}});
+  // docs = { file: { title, md } } once loaded.
+  var docs={};
+  // show(name): renders one document and marks it current in the list (aria-current, MDN).
+  // links(md): turns Obsidian links [[Note]] and [[Note|text]] into links to that document when it is here, plain text when not; image embeds ![[...]] are dropped (String.replace with a function, MDN).
+  function links(md){
+    // Obsidian extras: drop the YAML header between --- lines at the top, and turn callouts "> [!info] Title" into a bold first line.
+    md=md.replace(/^---\n[\s\S]*?\n---\n/,'').replace(/^>\s*\[!(\w+)\][+-]?\s*(.*)$/gm,function(_,kind,title){return '> **'+(title||kind.charAt(0).toUpperCase()+kind.slice(1))+'**';});
+    return md.replace(/!\[\[[^\]]*\]\]/g,'').replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g,function(_,target,label){var k=byBase[target.trim().toLowerCase()];var txt=label||target;return k?'['+txt+'](#'+encodeURIComponent(k)+')':txt;});}
+  // byBase: lower-case file name without .md -> full path, for the links above.
+  var byBase={};
+  function show(name){var d=docs[name];if(!d)return;view.innerHTML=marked.parse(links(d.md));window.scrollTo(0,0);list.querySelectorAll('button').forEach(function(b){if(b.dataset.n===name)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});try{history.replaceState(null,'','#'+encodeURIComponent(name));}catch(e){}}
+  // start: who is signed in (auth.getSession), are they a GM (their own gm row), then the documents (gm_material rows for "docs", all parts in order).
+  sb.auth.getSession().then(function(r){var s=r.data&&r.data.session;
+    // not signed in: point to the login on the starmap.
+    if(!s){st.innerHTML='This page is for GM logins. <a href="../starmap/">Log in on the starmap</a> (the Log in button), then come back.';return;}
+    return sb.from('gm').select('user_id').then(function(g){
+      // signed in but not a GM.
+      if(!g.data||!g.data.length){st.textContent='Signed in as '+s.user.email+'. This page is for GM logins; ask the site’s GM if you are running a session.';return;}
+      return sb.from('gm_material').select('part,data,updated_at').eq('key','docs').order('part').then(function(r){
+        if(r.error)throw r.error;
+        // merge the parts' documents (Object.assign, MDN).
+        r.data.forEach(function(row){Object.assign(docs,(row.data&&row.data.docs)||{});});
+        var names=Object.keys(docs);
+        // nothing published yet.
+        if(!names.length){st.textContent='Signed in as '+s.user.email+' (GM). No GM documents have been published yet.';return;}
+        // the list of documents, then the first one (or the one named in the address).
+        st.textContent='Signed in as '+s.user.email+' (GM). Last published '+new Date(r.data[r.data.length-1].updated_at).toLocaleString()+'.';
+        // index the file names for links, sort by folder then title, and list them under a heading per top-level folder (with a filter box).
+        names.forEach(function(n){byBase[n.split('/').pop().replace(/\.md$/i,'').toLowerCase()]=n;});
+        names.sort(function(a,b){var fa=a.split('/').slice(0,-1).join('/'),fb=b.split('/').slice(0,-1).join('/');return fa===fb?docs[a].title.localeCompare(docs[b].title):fa.localeCompare(fb);});
+        var h='<li><input type="search" id="gmFind" placeholder="Filter" aria-label="Filter documents"></li>',last=null;
+        names.forEach(function(n){var parts=n.split('/'),top=parts.length>1?parts[0]:'Other',sub=parts.length>2?parts.slice(1,-1).join(' / '):'';
+          if(top!==last){h+='<li class="grp">'+esc(top)+'</li>';last=top;}
+          h+='<li data-t="'+esc((docs[n].title+' '+n).toLowerCase())+'"><button type="button" class="'+(sub?'sub':'')+'" data-n="'+esc(n)+'">'+(sub?'<small style="opacity:.6">'+esc(sub)+' · </small>':'')+esc(docs[n].title)+'</button></li>';});
+        list.innerHTML=h;
+        // the filter hides entries whose title or path don't contain the typed text.
+        document.getElementById('gmFind').oninput=function(e){var q=e.target.value.trim().toLowerCase();list.querySelectorAll('li[data-t]').forEach(function(li){li.hidden=!!q&&li.dataset.t.indexOf(q)<0;});};
+        // links inside documents (#path) open that document (hashchange event, MDN).
+        window.addEventListener('hashchange',function(){var k=decodeURIComponent(location.hash.slice(1));if(docs[k])show(k);});
+        list.querySelectorAll('button').forEach(function(b){b.onclick=function(){show(b.dataset.n);};});
+        wrap.hidden=false;var h=decodeURIComponent(location.hash.slice(1));show(docs[h]?h:names[0]);});});
+  }).catch(function(e){st.textContent='Could not load the GM documents ('+(e.message||e)+').';});
+})();
+</script>

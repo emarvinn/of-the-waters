@@ -7,11 +7,12 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 - `starmap/`: player edition of the starmap, a snapshot of the GM's map, with the hex survey map built in (`starmap/hex.html`; a planet's profile opens it). Visitors can edit their own copy as a sandbox: changes stay in their own browser (**Reset to the GM's map** clears them) and they can't send them anywhere. Players with an account from the GM use **Player log in** to submit their changes to the GM's approval queue; see `supabase/README.md`.
 - `chronology/`: read-only setting timeline
 - `world-classes/`: the world-classification reference
-- `supabase/`: setup for player logins and the approval queue (`setup.sql`, `README.md`); not published
+- `gm/`: GM resources, shown only to GM logins (content fetched after login)
+- `supabase/`: setup for logins, GM material and the approval queue (`setup.sql`, `README.md`); not published
 
 The starmap, chronology and world-class pages are generated from the GM's working copies; notes marked GM-only are left out.
 
-Everything the pages need is in the repository: three.js and supabase-js in `assets/vendor/`, the fonts in `assets/fonts/`. The only other site contacted is the Supabase project, and only when a player logs in.
+Everything the pages need is in the repository: three.js, supabase-js and marked in `assets/vendor/`, the fonts in `assets/fonts/`. The only other site contacted is the Supabase project, and only when a player logs in.
 
 `tools/build_all.py` builds the player site (`site`, using `tools/build.py`), the GM's offline edition for the vault (`offline`, with `tools/vaultshim.js`) and the engine-only starmap (`engine`).
 
