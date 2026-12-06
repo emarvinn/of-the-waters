@@ -4,7 +4,7 @@
 -- Run once in the Supabase dashboard: SQL Editor > New query > paste all of this > Run. Safe to run again.
 -- Line notes: what the syntax does (PostgreSQL docs https://www.postgresql.org/docs/current/ ; Supabase RLS
 -- https://supabase.com/docs/guides/database/postgres/row-level-security) and what it does for the site.
--- The map itself is NOT stored here: it is published as files on the website from the GM's Obsidian vault.
+-- The player map is NOT stored here: it is published as files on the website from the vault. The GM view's material is (gm_material).
 
 -- create table if not exists makes a table once (CREATE TABLE docs). owner lists the site manager's login (one row, added at the end).
 create table if not exists public.owner (
