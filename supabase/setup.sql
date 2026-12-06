@@ -218,3 +218,62 @@ grant execute on function public.my_session(), public.is_gm_account(), public.cl
 -- delete from public.gm_lock where user_id = (select id from auth.users where email = 'alex_gm@players.mothership.eliasmarvinney.com');
 -- Who has which role, and who holds a GM lock:
 -- select u.email, (o.user_id is not null) as owner, (g.user_id is not null) as gm, l.heartbeat as gm_lock_heartbeat from auth.users u left join public.owner o on o.user_id = u.id left join public.gm g on g.user_id = u.id left join public.gm_lock l on l.user_id = u.id order by u.email;
+
+-- ---------------------------------------------------------------- crew sheets (the Crew page)
+-- characters: one row per player character. data holds the whole sheet (stats, saves, health, wounds, stress, skills,
+-- inventory, relationships...) as JSON, so the page can grow without changing the table.
+create table if not exists public.characters (
+  -- a random id (gen_random_uuid(), PostgreSQL docs).
+  id uuid primary key default gen_random_uuid(),
+  -- the player account it belongs to; filled in from the session when a player creates it.
+  player uuid default auth.uid() references auth.users (id) on delete set null,
+  -- the sheet; capped at 200 KB.
+  data jsonb not null default '{}'::jsonb check (octet_length(data::text) < 200000),
+  created_at timestamptz not null default now(),
+  -- set by the trigger below on every save; the page uses it to notice someone else saved in between.
+  updated_at timestamptz not null default now(),
+  -- the username of whoever saved last (shown on the sheet).
+  updated_by text
+);
+alter table public.characters enable row level security;
+revoke all on public.characters from anon;
+grant select, insert, update, delete on public.characters to authenticated;
+
+-- touch_character(): a trigger function (CREATE TRIGGER docs) stamping updated_at and updated_by on every insert or update.
+create or replace function public.touch_character() returns trigger
+  language plpgsql set search_path = ''
+  as $$ begin new.updated_at := now(); new.updated_by := split_part(coalesce((select auth.jwt()) ->> 'email', ''), '@', 1); return new; end $$;
+drop trigger if exists characters_touch on public.characters;
+create trigger characters_touch before insert or update on public.characters for each row execute function public.touch_character();
+
+drop policy if exists "characters: logged-in read" on public.characters;
+-- every logged-in account (players and GMs) can read every sheet.
+create policy "characters: logged-in read" on public.characters for select to authenticated using (true);
+drop policy if exists "characters: players create own" on public.characters;
+-- a player creates sheets only for themselves; the GM on duty and the owner can create sheets for anyone.
+create policy "characters: players create own" on public.characters for insert to authenticated
+  with check (player = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "characters: edit own, GM, owner" on public.characters;
+-- a sheet can be changed by its player, by the GM account holding the GM lock, or by the owner.
+create policy "characters: edit own, GM, owner" on public.characters for update to authenticated
+  using (player = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()))
+  with check (player = (select auth.uid()) or (select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "characters: delete own or owner" on public.characters;
+-- deleting: the player's own sheets, or the owner.
+create policy "characters: delete own or owner" on public.characters for delete to authenticated
+  using (player = (select auth.uid()) or (select public.is_owner()));
+
+-- crew_roster(): what visitors without a login may see: name, class, role, status, pronouns, High Score (security definer
+-- reads the table on their behalf and returns only these fields).
+create or replace function public.crew_roster() returns table (id uuid, name text, pronouns text, class text, role text, status text, high_score text)
+  language sql stable security definer set search_path = ''
+  as $$ select c.id, c.data ->> 'name', c.data ->> 'pronouns', c.data ->> 'class', c.data ->> 'role', coalesce(c.data ->> 'status', 'Active'), c.data ->> 'highScore'
+        from public.characters c order by (c.data ->> 'status') = 'Dead', c.data ->> 'name' $$;
+revoke execute on function public.crew_roster() from public;
+grant execute on function public.crew_roster() to anon, authenticated;
+-- player_names(): usernames of player accounts, so a GM or the owner can pick whose sheet it is (owner/GM on duty only).
+create or replace function public.player_names() returns table (id uuid, username text)
+  language sql stable security definer set search_path = ''
+  as $$ select u.id, split_part(u.email, '@', 1) from auth.users u where public.is_gm() or public.is_owner() order by 2 $$;
+revoke execute on function public.player_names() from public, anon;
+grant execute on function public.player_names() to authenticated;

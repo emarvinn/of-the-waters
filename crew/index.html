@@ -1,0 +1,227 @@
+---
+layout: default
+title: Crew
+---
+<!-- Crew: the crew roster for everyone, and full character sheets for logged-in players and GMs, saved in Supabase
+     (table characters, rules in supabase/setup.sql) so they stay in step during and between sessions.
+     Sheet fields follow the Mothership 1e Player's Survival Guide (character creation pp. 4-6, skills pp. 22-23, panic p. 21)
+     and the Warden's Operations Manual; only game terms appear here, never rulebook text (page references instead).
+     Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<style>
+/* roster cards */
+.cr-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 20px}
+.cr-head h1{margin-bottom:0}
+.cr-head .sp{flex:1}
+.cr-note{color:var(--dim);font-size:14px;margin:6px 0 0}
+.roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin-top:24px}
+.rc{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--rule);border-radius:6px;background:var(--panel)}
+.rc:hover,.rc[aria-current]{border-color:var(--warm)}
+.rc b{font:700 18px/1.15 var(--f-display);letter-spacing:.03em}
+.rc .meta{font:500 11px/1.4 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.rc.dead{opacity:.55}
+.rc.dead b{text-decoration:line-through}
+.tag{display:inline-block;font:600 10px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;padding:3px 6px;border-radius:3px;background:var(--rule-hi);color:var(--fg)}
+.tag.Marine{background:#4a2a20;color:#ffb199}.tag.Android{background:#20384a;color:#99d6ff}.tag.Scientist{background:#2a4a2c;color:#a9f0ae}.tag.Teamster{background:#4a4320;color:#ffe28a}
+/* the sheet */
+.sheet{margin-top:28px;border:2px solid var(--warm);border-radius:8px;background:var(--panel);padding:18px;display:flex;flex-direction:column;gap:18px}
+.sheet h2{margin:0;font-size:13px;font-family:var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--warm)}
+.sheet .row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.sheet label{display:flex;flex-direction:column;gap:4px;font:500 11px/1.2 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);min-width:0}
+.sheet input,.sheet select,.sheet textarea{background:var(--void);color:var(--fg);border:1px solid var(--rule-hi);border-radius:4px;padding:8px;font:15px/1.3 var(--f-body);min-width:0;width:100%}
+.sheet textarea{min-height:70px;resize:vertical}
+.sheet input:disabled,.sheet select:disabled,.sheet textarea:disabled{opacity:.85;border-color:var(--rule)}
+.grow{flex:1 1 180px}.w90{flex:0 0 90px}.w120{flex:0 0 130px}
+.boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.box{border:2px solid var(--rule-hi);border-radius:50% 50% 8px 8px / 30% 30% 8px 8px;padding:14px 8px 10px;text-align:center;background:var(--void)}
+.box.save{border-radius:8px}
+.box span{display:block;font:600 11px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+.box input{font:700 30px/1 var(--f-display);text-align:center;border:0;background:transparent;padding:2px}
+.track{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px}
+.tr{border:1px solid var(--rule-hi);border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.tr .t{font:600 11px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.tr .v{display:flex;align-items:center;gap:6px}
+.tr .v input{font:700 24px/1 var(--f-display);text-align:center;width:64px;padding:4px}
+.tr .v small{color:var(--dim);font:12px var(--f-mono)}
+.pm{font:700 18px/1 var(--f-mono);width:34px;height:34px;border-radius:4px;border:1px solid var(--rule-hi);background:transparent;color:var(--fg);cursor:pointer}
+.pm:disabled{opacity:.4;cursor:default}
+.pips{display:flex;gap:4px;flex-wrap:wrap}.pip{width:14px;height:14px;border-radius:50%;border:2px solid #ff7a6b}.pip.on{background:#ff7a6b}
+.skills{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.skills fieldset{border:1px solid var(--rule-hi);border-radius:6px;margin:0;padding:8px 10px 10px}
+.skills legend{font:600 11px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--warm);padding:0 4px}
+.chk{display:flex!important;flex-direction:row!important;align-items:center;gap:8px!important;text-transform:none!important;letter-spacing:0!important;font:14px/1.3 var(--f-body)!important;color:var(--fg)!important;padding:3px 0}
+.chk input{width:auto}
+.list{display:flex;flex-direction:column;gap:6px}
+.li{display:grid;gap:6px;align-items:center}
+.li.w{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 80px 34px}
+.li.g{grid-template-columns:minmax(0,2fr) 70px minmax(0,2fr) 34px}
+.li.r{grid-template-columns:minmax(0,1.4fr) 110px 130px minmax(0,2fr) 34px}
+@media (max-width:640px){.li.w,.li.g,.li.r{grid-template-columns:1fr 1fr}.li .x{justify-self:end}}
+.li .x{width:34px;height:34px}
+.add{align-self:flex-start;font:500 13px/1 var(--f-body);color:var(--accent);background:transparent;border:1px dashed var(--rule-hi);border-radius:4px;padding:8px 12px;cursor:pointer}
+.bar{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 12px;margin:0 -18px -18px;border-top:1px solid var(--rule-hi);background:#0c1116f2;border-radius:0 0 6px 6px;font-size:13px;color:var(--dim)}
+.bar .sp{flex:1}
+.ok{color:#4fc96f}.err{color:#ff7a6b}
+.btn2{font:500 13px/1 var(--f-body);color:var(--fg);background:transparent;border:1px solid var(--rule-hi);border-radius:4px;padding:9px 14px;cursor:pointer}
+.btn2.pri{color:var(--void);background:var(--warm);border-color:var(--warm)}
+.ref{font:12px var(--f-mono);color:var(--faint)}
+</style>
+<div class="cr-head"><div><div class="eyebrow">Of the Waters</div><h1>Crew</h1></div><span class="sp"></span><button class="btn2 pri" type="button" id="crNew" hidden>New character</button></div>
+<p class="cr-note" id="crState">Loading the crew…</p>
+<div class="roster" id="crRoster"></div>
+<div id="crSheet"></div>
+<script>
+// The site's login script (assets/auth.js) loads at the end of the page, after this one, so everything below waits for
+// DOMContentLoaded (MDN), by which time window.OTWAuth exists. The function keeps these names out of the global scope.
+document.addEventListener('DOMContentLoaded',function(){
+  // ---- game terms used by the sheet (Player's Survival Guide; page references, no rulebook text)
+  // the four classes (PSG pp. 4-5) and suggested ship roles (campaign choice; free text is allowed).
+  var CLASSES=['Marine','Android','Scientist','Teamster'];
+  var ROLES=['Captain','Pilot','Navigator','Engineer','Medic','Science officer','Security','Comms','Quartermaster','Cargo handler','Cook','Passenger'];
+  // skills by tier with their bonus (PSG pp. 22-23).
+  var SKILLS={Trained:{bonus:10,list:['Archaeology','Art','Athletics','Botany','Chemistry','Computers','Geology','Industrial Equipment','Jury-Rigging','Linguistics','Mathematics','Military Training','Rimwise','Theology','Zero-G','Zoology']},
+    Expert:{bonus:15,list:['Asteroid Mining','Ecology','Explosives','Field Medicine','Firearms','Hacking','Hand-to-Hand Combat','Mechanical Repair','Mysticism','Pathology','Pharmacology','Physics','Piloting','Psychology','Wilderness Survival']},
+    Master:{bonus:20,list:['Artificial Intelligence','Command','Cybernetics','Engineering','Exobiology','Hyperspace','Planetology','Robotics','Sophontology','Surgery','Xenoesotericism']}};
+  // lasting conditions from the Panic table (PSG p. 21), by name only.
+  var CONDITIONS=['Coward','Frightened','Nightmares','Loss of Confidence','Deflated','Doomed','Haunted','Spiraling'];
+  // relationship standings (campaign choice) and statuses.
+  var STANDING=['Ally','Friend','Family','Romantic','Neutral','Wary','Rival','Hostile','Owes them','Owed by them'];
+  var STATUS=['Active','Missing','Retired','Dead'];
+  // a fresh sheet: starting values follow character creation (PSG pp. 4-6): Stress and Minimum Stress 2, Wounds 0 of 2, High Score 0.
+  function blank(){return {name:'',pronouns:'',class:'Teamster',role:'',status:'Active',cause:'',highScore:'0',
+    str:'',spd:'',int:'',cmb:'',san:'',fear:'',body:'',hp:'',hpMax:'',wounds:'0',woundsMax:'2',stress:'2',stressMin:'2',
+    armor:'',ap:'',credits:'',trauma:'',skills:{},conditions:[],conditionsOther:'',weapons:[],gear:[],trinket:'',patch:'',relations:[],notes:''};}
+  // ---- state
+  // A = the shared login (assets/auth.js); rows = sheets (or roster lines for visitors); cur = the open sheet; dirty = unsaved changes.
+  var A=window.OTWAuth,sb=null,user=null,owner=false,rows=[],cur=null,dirty=false,saveT=0,msg='',msgOk=true,players=[],conflict=false;
+  // elements (MDN: getElementById).
+  var st=document.getElementById('crState'),ros=document.getElementById('crRoster'),sh=document.getElementById('crSheet'),nb=document.getElementById('crNew');
+  // esc(): safe text for HTML.
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // canEdit(row): its player, the GM account holding the lock (A.gm()), or the owner (rules in supabase/setup.sql say the same).
+  function canEdit(r){return !!(user&&r&&(r.player===user.id||A.gm()||owner));}
+  // ---- loading
+  // load(): visitors get the roster summary (crew_roster); logged-in accounts get every full sheet (characters).
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user)return sb.rpc('crew_roster').then(function(x){if(x.error)throw x.error;rows=(x.data||[]).map(function(d){return {id:d.id,data:{name:d.name,pronouns:d.pronouns,class:d.class,role:d.role,status:d.status,highScore:d.high_score},roster:true};});});
+      // the owner check (own row in the owner table) and, for GMs and the owner, the list of player usernames for "whose sheet".
+      return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);
+        return (A.gm()||owner)?sb.rpc('player_names').then(function(p){players=p.data||[];}):null;})
+        .then(function(){return sb.from('characters').select('id,player,data,updated_at,updated_by').order('created_at');})
+        .then(function(x){if(x.error)throw x.error;rows=x.data||[];});
+    }).then(function(){
+      // keep the open sheet's newer copy unless it has unsaved changes.
+      if(cur){var n=rows.filter(function(r){return r.id===cur.id;})[0];if(n&&!dirty&&n.updated_at!==cur.updated_at){cur=JSON.parse(JSON.stringify(n));drawSheet();}}
+      draw();}).catch(function(e){st.textContent='Could not load the crew ('+(e.message||e)+').';});}
+  // ---- roster
+  // draw(): the roster cards, the state line and the New character button.
+  function draw(){
+    st.innerHTML=user?'Signed in as <b>'+esc(A.username(user.email))+'</b>'+(A.gm()?' (GM on duty: you can edit every sheet)':owner?' (site manager)':'')+'. Pick a crew member to open their sheet.'
+      :'Crew roster. <a href="#" id="crLogin">Log in</a> to see full sheets and keep your own up to date.';
+    var li=document.getElementById('crLogin');if(li)li.onclick=function(e){e.preventDefault();A.open();};
+    nb.hidden=!user;
+    if(!rows.length){ros.innerHTML='<p class="cr-note">No crew yet.'+(user?' Use New character to add yours.':'')+'</p>';return;}
+    ros.innerHTML=rows.map(function(r){var d=r.data||{};return '<button type="button" class="rc'+(d.status==='Dead'?' dead':'')+'" data-id="'+esc(r.id)+'"'+(cur&&cur.id===r.id?' aria-current="true"':'')+'>'+
+      '<b>'+esc(d.name||'(unnamed)')+'</b><span class="meta">'+(d.class?'<span class="tag '+esc(d.class)+'">'+esc(d.class)+'</span> ':'')+esc(d.role||'')+'</span>'+
+      '<span class="meta">'+esc(d.status||'Active')+(d.pronouns?' · '+esc(d.pronouns):'')+' · High Score '+esc(d.highScore||'0')+'</span></button>';}).join('');
+    ros.querySelectorAll('.rc').forEach(function(b){b.onclick=function(){var r=rows.filter(function(x){return x.id===b.dataset.id;})[0];if(!r)return;
+      if(r.roster){A.open();return;} if(dirty&&!confirm('Leave this sheet with unsaved changes?'))return;
+      cur=JSON.parse(JSON.stringify(r));dirty=false;msg='';drawSheet();draw();sh.scrollIntoView({behavior:'smooth',block:'start'});};});}
+  // ---- the sheet
+  // f(): one labelled input bound to a field of the sheet (data-k = the field name).
+  function f(k,label,cls,type){var d=cur.data;return '<label class="'+(cls||'grow')+'">'+label+'<input data-k="'+k+'" type="'+(type||'text')+'" value="'+esc(d[k])+'"></label>';}
+  // sel(): a select bound to a field; free text is kept if it isn't one of the options.
+  function sel(k,label,opts,cls){var v=cur.data[k]||'';if(v&&opts.indexOf(v)<0)opts=opts.concat([v]);return '<label class="'+(cls||'grow')+'">'+label+'<select data-k="'+k+'">'+opts.map(function(o){return '<option'+(o===v?' selected':'')+'>'+esc(o)+'</option>';}).join('')+'</select></label>';}
+  // stat(): a big stat or save box.
+  function stat(k,label,save){return '<div class="box'+(save?' save':'')+'"><span>'+label+'</span><input data-k="'+k+'" inputmode="numeric" value="'+esc(cur.data[k])+'" aria-label="'+label+'"></div>';}
+  // tracker(): a current / maximum pair with − and + buttons (Health, Wounds, Stress).
+  function tracker(k,kMax,label,maxLabel,pips){var d=cur.data;return '<div class="tr"><span class="t">'+label+'</span><div class="v"><button class="pm" type="button" data-step="'+k+'" data-d="-1" aria-label="'+label+' minus 1">−</button>'+
+    '<input data-k="'+k+'" inputmode="numeric" value="'+esc(d[k])+'" aria-label="'+label+'"><button class="pm" type="button" data-step="'+k+'" data-d="1" aria-label="'+label+' plus 1">+</button>'+
+    '<small>'+maxLabel+'</small><input data-k="'+kMax+'" inputmode="numeric" value="'+esc(d[kMax])+'" style="width:56px;font-size:18px" aria-label="'+label+' '+maxLabel+'"></div>'+
+    (pips?'<div class="pips">'+Array.from({length:Math.min(10,+d[kMax]||0)},function(_,i){return '<span class="pip'+(i<(+d[k]||0)?' on':'')+'"></span>';}).join('')+'</div>':'')+'</div>';}
+  // drawSheet(): the whole sheet for cur; read-only unless canEdit.
+  function drawSheet(){if(!cur){sh.innerHTML='';return;}var d=cur.data,ed=canEdit(cur);
+    var who=(players.filter(function(p){return p.id===cur.player;})[0]||{}).username;
+    var h='<section class="sheet" aria-label="Character sheet">';
+    // identity
+    h+='<h2>Crew member</h2><div class="row">'+f('name','Name','grow')+f('pronouns','Pronouns','w120')+sel('class','Class',CLASSES,'w120')+
+      '<label class="grow">Crew role<input data-k="role" list="crRoles" value="'+esc(d.role)+'"></label><datalist id="crRoles">'+ROLES.map(function(r){return '<option value="'+esc(r)+'">';}).join('')+'</datalist>'+
+      sel('status','Status',STATUS,'w120')+f('highScore','High Score','w90')+'</div>';
+    if(d.status==='Dead'||d.status==='Missing'||d.status==='Retired')h+='<div class="row">'+f('cause',d.status==='Dead'?'What killed them':'What happened','grow')+'</div>';
+    if((A.gm()||owner)&&players.length)h+='<div class="row"><label class="w120" style="flex:0 0 220px">Player account<select data-player>'+players.map(function(p){return '<option value="'+esc(p.id)+'"'+(p.id===cur.player?' selected':'')+'>'+esc(A.username(p.username+'@players.mothership.eliasmarvinney.com'))+'</option>';}).join('')+'</select></label></div>';
+    // stats and saves (PSG pp. 4, 18)
+    h+='<h2>Stats</h2><div class="boxes">'+stat('str','Strength')+stat('spd','Speed')+stat('int','Intellect')+stat('cmb','Combat')+'</div>';
+    h+='<h2>Saves</h2><div class="boxes">'+stat('san','Sanity',1)+stat('fear','Fear',1)+stat('body','Body',1)+'</div>';
+    // condition trackers (PSG pp. 5, 20, 28-29)
+    h+='<h2>Condition</h2><div class="track">'+tracker('hp','hpMax','Health','max')+tracker('wounds','woundsMax','Wounds','max',1)+tracker('stress','stressMin','Stress','min')+
+      '<div class="tr"><span class="t">Armor</span><div class="row">'+f('armor','Worn','grow')+f('ap','AP','w90')+'</div></div>'+
+      '<div class="tr"><span class="t">Credits</span><div class="row">'+f('credits','cr','grow')+'</div></div></div>';
+    h+='<div class="row"><label class="grow">Trauma response <span class="ref">(your class\'s, PSG p. 5)</span><input data-k="trauma" value="'+esc(d.trauma)+'"></label></div>';
+    // conditions (PSG p. 21)
+    h+='<h2>Conditions</h2><div class="row">'+CONDITIONS.map(function(c){return '<label class="chk"><input type="checkbox" data-cond="'+esc(c)+'"'+((d.conditions||[]).indexOf(c)>=0?' checked':'')+'>'+esc(c)+'</label>';}).join('')+'</div><div class="row">'+f('conditionsOther','Other conditions, injuries, effects','grow')+'</div>';
+    // skills (PSG pp. 22-23)
+    h+='<h2>Skills</h2><div class="skills">'+Object.keys(SKILLS).map(function(t){return '<fieldset><legend>'+t+' +'+SKILLS[t].bonus+'</legend>'+SKILLS[t].list.map(function(s){return '<label class="chk"><input type="checkbox" data-skill="'+esc(s)+'"'+((d.skills||{})[s]?' checked':'')+'>'+esc(s)+'</label>';}).join('')+'</fieldset>';}).join('')+'</div>';
+    // inventory (PSG pp. 2, 7-9)
+    h+='<h2>Weapons</h2><div class="list" data-list="weapons">'+(d.weapons||[]).map(function(w,i){return '<div class="li w"><input data-li="weapons" data-i="'+i+'" data-f="name" placeholder="Weapon" value="'+esc(w.name)+'"><input data-li="weapons" data-i="'+i+'" data-f="dmg" placeholder="Damage" value="'+esc(w.dmg)+'"><input data-li="weapons" data-i="'+i+'" data-f="shots" placeholder="Shots" value="'+esc(w.shots)+'"><button class="pm x" type="button" data-del="weapons" data-i="'+i+'" aria-label="Remove">×</button></div>';}).join('')+'<button class="add" type="button" data-add="weapons">+ Add weapon</button></div>';
+    h+='<h2>Gear</h2><div class="list">'+(d.gear||[]).map(function(g,i){return '<div class="li g"><input data-li="gear" data-i="'+i+'" data-f="name" placeholder="Item" value="'+esc(g.name)+'"><input data-li="gear" data-i="'+i+'" data-f="qty" placeholder="Qty" value="'+esc(g.qty)+'"><input data-li="gear" data-i="'+i+'" data-f="notes" placeholder="Notes (charges, condition…)" value="'+esc(g.notes)+'"><button class="pm x" type="button" data-del="gear" data-i="'+i+'" aria-label="Remove">×</button></div>';}).join('')+'<button class="add" type="button" data-add="gear">+ Add item</button></div>';
+    h+='<div class="row">'+f('trinket','Trinket','grow')+f('patch','Patch','grow')+'</div>';
+    // relationships: crew (picked from the roster) or NPCs (typed)
+    var names=rows.filter(function(r){return r.id!==cur.id;}).map(function(r){return (r.data||{}).name;}).filter(Boolean);
+    h+='<h2>Relationships</h2><div class="list">'+(d.relations||[]).map(function(r,i){return '<div class="li r"><input data-li="relations" data-i="'+i+'" data-f="who" list="crNames" placeholder="Crew member or NPC" value="'+esc(r.who)+'">'+
+      '<select data-li="relations" data-i="'+i+'" data-f="kind">'+['Crew','NPC'].map(function(o){return '<option'+(o===r.kind?' selected':'')+'>'+o+'</option>';}).join('')+'</select>'+
+      '<select data-li="relations" data-i="'+i+'" data-f="standing">'+STANDING.map(function(o){return '<option'+(o===r.standing?' selected':'')+'>'+o+'</option>';}).join('')+'</select>'+
+      '<input data-li="relations" data-i="'+i+'" data-f="notes" placeholder="History, debts, promises" value="'+esc(r.notes)+'"><button class="pm x" type="button" data-del="relations" data-i="'+i+'" aria-label="Remove">×</button></div>';}).join('')+
+      '<datalist id="crNames">'+names.map(function(n){return '<option value="'+esc(n)+'">';}).join('')+'</datalist><button class="add" type="button" data-add="relations">+ Add relationship</button></div>';
+    h+='<p class="ref">A significant debt to someone adds 1 Minimum Stress (WOM pp. 50-51).</p>';
+    // notes
+    h+='<h2>Notes</h2><label class="grow">Background, session notes, goals<textarea data-k="notes">'+esc(d.notes)+'</textarea></label>';
+    // save bar
+    h+='<div class="bar"><span>'+(ed?(dirty?'Unsaved changes':'Saved')+(cur.updated_by?' · last saved by '+esc(A.username(cur.updated_by+'@players.mothership.eliasmarvinney.com'))+(cur.updated_at?' '+esc(new Date(cur.updated_at).toLocaleString()):''):''):'Read only: only this character\'s player, the GM on duty and the site manager can edit it.')+'</span>'+
+      (msg?'<span class="'+(msgOk?'ok':'err')+'">'+esc(msg)+'</span>':'')+'<span class="sp"></span>'+
+      (ed&&cur.id&&(cur.player===(user&&user.id)||owner)?'<button class="btn2" type="button" id="crDel">Delete</button>':'')+(conflict?'<button class="btn2" type="button" id="crReload">Reload</button>':'')+'<button class="btn2" type="button" id="crClose">Close</button>'+(ed?'<button class="btn2 pri" type="button" id="crSave">Save</button>':'')+'</div></section>';
+    sh.innerHTML=h;bind(ed);}
+  // bind(ed): disables everything when read-only; otherwise wires each input to the sheet and schedules a save.
+  function bind(ed){sh.querySelectorAll('input,select,textarea,.add,.x,.pm').forEach(function(el){if(!ed)el.disabled=true;});
+    var d=cur.data;
+    sh.querySelectorAll('[data-k]').forEach(function(el){el.oninput=el.onchange=function(){d[el.dataset.k]=el.value;touch(el.tagName==='SELECT'&&(el.dataset.k==='status'));};});
+    sh.querySelectorAll('[data-step]').forEach(function(b){b.onclick=function(){var k=b.dataset.step,v=(parseInt(d[k],10)||0)+(+b.dataset.d);if(v<0)v=0;d[k]=String(v);touch(true);};});
+    sh.querySelectorAll('[data-skill]').forEach(function(c){c.onchange=function(){d.skills=d.skills||{};if(c.checked)d.skills[c.dataset.skill]=true;else delete d.skills[c.dataset.skill];touch();};});
+    sh.querySelectorAll('[data-cond]').forEach(function(c){c.onchange=function(){var l=d.conditions=d.conditions||[],i=l.indexOf(c.dataset.cond);if(c.checked&&i<0)l.push(c.dataset.cond);if(!c.checked&&i>=0)l.splice(i,1);touch();};});
+    sh.querySelectorAll('[data-li]').forEach(function(el){el.oninput=el.onchange=function(){d[el.dataset.li][+el.dataset.i][el.dataset.f]=el.value;touch();};});
+    sh.querySelectorAll('[data-add]').forEach(function(b){b.onclick=function(){var k=b.dataset.add;(d[k]=d[k]||[]).push(k==='relations'?{who:'',kind:'Crew',standing:'Neutral',notes:''}:{});touch(true);};});
+    sh.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){d[b.dataset.del].splice(+b.dataset.i,1);touch(true);};});
+    var pl=sh.querySelector('[data-player]');if(pl)pl.onchange=function(){cur.player=pl.value;touch();};
+    var c=sh.querySelector('#crClose');if(c)c.onclick=function(){if(dirty&&!confirm('Close with unsaved changes?'))return;cur=null;dirty=false;drawSheet();draw();};
+    var s=sh.querySelector('#crSave');if(s)s.onclick=save;
+    var x=sh.querySelector('#crDel');if(x)x.onclick=del;
+    // Reload (after a clash): drop the edits on screen and fetch the saved version.
+    var rl=sh.querySelector('#crReload');if(rl)rl.onclick=function(){var id=cur.id;dirty=false;conflict=false;msg='';load().then(function(){var n=rows.filter(function(r){return r.id===id;})[0];cur=n?JSON.parse(JSON.stringify(n)):null;drawSheet();draw();});};}
+  // touch(redraw): marks unsaved, saves 2 seconds after the last change (debounced autosave), and redraws when the layout changes.
+  var AUTOSAVE_MS=2000;
+  function touch(redraw){dirty=true;if(!conflict){msg='';clearTimeout(saveT);saveT=setTimeout(save,AUTOSAVE_MS);}
+    if(redraw)drawSheet();else{var b=sh.querySelector('.bar span');if(b)b.textContent='Unsaved changes';}}
+  // save(): a new sheet is inserted; an existing one is updated only if nobody saved in between (updated_at unchanged), so two editors
+  // can't silently overwrite each other (supabase-js insert / update ... eq ... select).
+  function save(){clearTimeout(saveT);if(!cur||!canEdit(cur))return;
+    var q=cur.id?sb.from('characters').update({data:cur.data,player:cur.player}).eq('id',cur.id).eq('updated_at',cur.updated_at).select('id,player,data,updated_at,updated_by')
+      :sb.from('characters').insert({data:cur.data,player:cur.player||user.id}).select('id,player,data,updated_at,updated_by');
+    q.then(function(r){if(r.error)throw r.error;
+        // no row back from an update: someone else saved first, or editing rights were lost.
+        if(!r.data||!r.data.length){conflict=true;msg='Someone else saved this sheet a moment ago. Press Reload to see their version (your changes on screen will be replaced; copy anything you need first).';msgOk=false;drawSheet();return;}
+        var keepDirtyEdits=false;cur.id=r.data[0].id;cur.updated_at=r.data[0].updated_at;cur.updated_by=r.data[0].updated_by;dirty=keepDirtyEdits;msg='';
+        var i=rows.findIndex(function(x){return x.id===cur.id;});var copy=JSON.parse(JSON.stringify(cur));if(i>=0)rows[i]=copy;else rows.push(copy);
+        var b=sh.querySelector('.bar span');if(b)b.textContent='Saved';draw();})
+      .catch(function(e){msg='Could not save: '+(e.message||e);msgOk=false;drawSheet();});}
+  // del(): deletes a sheet after confirmation (its player or the owner).
+  function del(){if(!confirm('Delete '+(cur.data.name||'this character')+'? This cannot be undone. (To keep them in the roster, set Status to Dead or Retired instead.)'))return;
+    sb.from('characters').delete().eq('id',cur.id).then(function(r){if(r.error)throw r.error;rows=rows.filter(function(x){return x.id!==cur.id;});cur=null;dirty=false;drawSheet();draw();}).catch(function(e){msg='Could not delete: '+(e.message||e);msgOk=false;drawSheet();});}
+  // New character: an empty sheet owned by the signed-in player (a GM or the owner can reassign it).
+  nb.onclick=function(){if(dirty&&!confirm('Leave this sheet with unsaved changes?'))return;cur={id:null,player:user.id,data:blank(),updated_at:null};dirty=true;msg='';drawSheet();sh.scrollIntoView({behavior:'smooth',block:'start'});};
+  // refresh every 15 seconds while nothing is being edited, so changes made by others (e.g. the GM during a session) show up (setInterval, MDN).
+  var POLL_MS=15000;setInterval(function(){if(!dirty&&!document.hidden)load();},POLL_MS);
+  // reload when someone logs in or out (the 'otw-auth' event from assets/auth.js), and on first load.
+  document.addEventListener('otw-auth',function(){var u=A.user();if((u&&u.id)!==(user&&user.id)){cur=null;dirty=false;drawSheet();}load();});
+  load();
+  // warn before leaving with unsaved changes (beforeunload, MDN).
+  window.addEventListener('beforeunload',function(e){if(dirty){e.preventDefault();e.returnValue='';}});
+});
+</script>

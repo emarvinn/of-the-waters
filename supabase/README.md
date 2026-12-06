@@ -11,6 +11,8 @@ Three kinds of login, plus visitors:
   - **Publish GM view:** sends the vault's full map and the documents in `data\gm-docs` (folders kept) to GM logins. The chronology page has its own **Website: publish** for the full chronology.
   - The queue: each waiting submission has **Review** (opens it in *Player changes*, where you tick and apply what to keep), **Mark reviewed** and **Dismiss**. Accepted changes reach the player site the next time the map is published.
 
+**Crew page** (`/crew/`, the **Crew** button in the header): visitors see the roster (name, class, crew role, status, High Score). Logged-in players and GMs see every full sheet: stats, saves, Health, Wounds, Stress, armor, credits, trauma response, conditions, skills, weapons, gear, trinket and patch, relationships with crew and NPCs, notes. A player creates and edits their own characters; the GM account holding the GM lock and the site manager can edit any sheet and reassign it to another player. Sheets save automatically 2 seconds after a change; if two people save the same sheet at once, the second is told and can reload. Open sheets refresh every 15 seconds while nobody is typing in them.
+
 Site management itself (code, publishing the player site, creating and removing accounts) happens outside any website login: on GitHub, in the Supabase dashboard and in the vault.
 
 Logins are **usernames**. Behind each one is an email Supabase requires: `<username>@players.mothership.eliasmarvinney.com` (lower case). That address receives nothing and nothing is ever sent: Supabase's built-in email only reaches members of the Supabase team, 2 per hour. Accounts are made by the site manager.
@@ -67,6 +69,12 @@ On the free plan Supabase pauses a project after 7 days with little activity. Th
 | GM username suffix | `_GM` (any case) | The site manager's choice, 2026-12-05 | Naming only; GM access comes from the `gm` table |
 | GM lock lapse | 2 minutes without a heartbeat | Choice: long enough to survive a slow connection or a background tab (browsers may slow timers in hidden tabs to about once a minute; guess, not verified for every browser), short enough that a closed tab frees the account quickly | `interval '2 minutes'` in `is_gm()` and `claim_gm_lock()` |
 | GM heartbeat | every 30 seconds | Choice: four beats per lapse period | `HEARTBEAT_MS` in `tools/shim.js`; `gm/index.html` |
+| Crew sheet fields | Stats, Saves, Health, Wounds, Stress, Minimum Stress, armor and AP, credits, trauma response, skills by tier, Panic conditions, loadout, trinket, patch, High Score | Player's Survival Guide pp. 4–9, 18–23 (game terms only; page references instead of rules text) | `/crew/` sheet |
+| New sheet defaults | Stress 2, Minimum Stress 2, Wounds 0 of 2, High Score 0 | PSG pp. 4–6 (character creation) | `blank()` in `crew/index.html` |
+| Crew roles, relationship standings | Captain, Pilot, … ; Ally … Owed by them | Choice (campaign); free text allowed for roles | `/crew/` sheet |
+| Debt note | a significant debt adds 1 Minimum Stress | Warden's Operations Manual pp. 50–51 (referenced, not quoted) | Shown under Relationships |
+| Autosave delay / refresh | 2 s after the last change / every 15 s while idle | Choice: quick enough for a live session, light on the free plan | `AUTOSAVE_MS`, `POLL_MS` in `crew/index.html` |
+| Sheet size cap | 200 KB | Choice | `characters.data` check |
 | Session id | the `session_id` claim of the Supabase access token | [Supabase JWT fields](https://supabase.com/docs/guides/auth/jwt-fields), checked 2026-12-05 | Tells two devices on the same account apart |
 | GM material piece size | about 400 KB per row | Choice: the full GM map is about 2.3 MB (hex worlds 1.6 MB, planetary systems 0.6 MB, measured 2026-12-05 on the vault's offline edition), so it goes up in several rows to keep each request small | `PART_BYTES` in `tools/vaultshim.js` |
 | GM material keys | `starmap`, `chronology`, `docs` | Choice; the website derives `starmap` and `chronology` from each page's snapshot key | `gm_material.key` |

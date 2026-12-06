@@ -80,3 +80,7 @@ footer .wrap{padding-block:18px}
 .auth-sp{flex:1}
 .auth-ok{color:#4fc96f!important}
 .auth-err{color:#ff7a6b!important}
+
+/* Crew button in the header, next to Log in */
+.crew-btn{font:600 13px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--warm);border:1px solid var(--warm);border-radius:4px;padding:9px 14px;text-decoration:none}
+.crew-btn:hover,.crew-btn[aria-current]{background:var(--warm);color:var(--void)}

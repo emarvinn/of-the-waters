@@ -83,6 +83,10 @@
         :'<p class="auth-hi">Crew and GMs: log in to send map changes to the GM, or to run a session.</p><button class="auth-cta big" type="button">Log in</button>';
       el.querySelectorAll('button').forEach(function(b){b.onclick=open;});});
     if(!box.hidden)draw();}
+  // window.OTWAuth: lets other pages (the Crew page) share this login: the client, who is signed in, whether they hold the GM lock,
+  // the log-in dialog, and an 'otw-auth' event fired on every change (CustomEvent, MDN).
+  window.OTWAuth={client:load,user:function(){return user;},gm:function(){return gm;},open:open,username:username};
+  var _paint=paint;paint=function(){_paint();try{document.dispatchEvent(new CustomEvent('otw-auth',{detail:{user:user,gm:gm}}));}catch(e){}};
   // start: draw signed-out slots at once; if this browser holds a saved login, restore it (loads the library only then).
   paint();var saved=false;try{saved=!!localStorage.getItem(AUTH_KEY);}catch(e){}if(saved)refresh();
 })();

@@ -8,6 +8,7 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 - `chronology/`: read-only setting timeline
 - `world-classes/`: the world-classification reference
 - `gm/`: GM resources, shown only to GM logins (content fetched after login)
+- `crew/`: the Crew page (roster for everyone, full character sheets for logged-in players and GMs)
 - `assets/auth.js`: the site-wide login (header button on every page, login panel on the homepage)
 - `supabase/`: setup for logins, GM material and the approval queue (`setup.sql`, `README.md`); not published
 
