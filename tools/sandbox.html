@@ -1,0 +1,15 @@
+<!-- Player edition sandbox controls: visitors can change their own copy of the map (kept in their browser by shim.js),
+     and reset it to the GM's map. There is deliberately no way to send changes to the GM from here. -->
+<script>
+// (function(){ ... })() is an immediately invoked function expression (MDN: Glossary/IIFE); it keeps these names out of the page's global scope.
+(function(){
+  // document.getElementById returns the element with that id (MDN: Document/getElementById); otwReset is the "Reset to the GM's map" button build.py puts in the toolbar.
+  var b=document.getElementById('otwReset');
+  // OTW.changed() (shim.js) is true when this visitor has changed anything; the Reset button shows only then, via the boolean "hidden" property (MDN: HTMLElement/hidden).
+  function upd(){b.hidden=!OTW.changed();}
+  // run once now, then every 1.5 s with setInterval (MDN: setInterval), so the button appears soon after the first edit.
+  upd();setInterval(upd,1500);
+  // confirm() shows a yes/no box (MDN: Window/confirm); on yes, OTW.reset() (shim.js) clears this browser's changes and reloads the GM's map.
+  b.onclick=function(){if(confirm("Reset the map to the GM's version? Everything you changed in this browser will be lost."))OTW.reset();};
+})();
+</script>

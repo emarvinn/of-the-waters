@@ -4,7 +4,7 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 
 - `index.html`: home page
 - `_episodes/`: one Markdown file per session (copy `_templates/episode.md`); images go in `assets/episodes/`
-- `starmap/`: player edition of the starmap, a snapshot of the GM's map, with the hex survey map built in (`starmap/hex.html`; a planet's profile opens it). Visitors' changes stay in their own browser; **Send my changes to the GM** packages them as a code or file, which the GM reviews change by change in their own copy of the map (Player changes).
+- `starmap/`: player edition of the starmap, a snapshot of the GM's map, with the hex survey map built in (`starmap/hex.html`; a planet's profile opens it). Visitors can edit their own copy as a sandbox: changes stay in their own browser and never reach the GM's map (**Reset to the GM's map** clears them). There is no way to send sandbox changes to the GM.
 - `chronology/`: read-only setting timeline
 - `world-classes/`: the world-classification reference
 
