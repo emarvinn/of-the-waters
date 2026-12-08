@@ -37,7 +37,14 @@ title: Session
 .ss-log{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:520px;overflow:auto}
 .ss-log div{border-left:2px solid var(--rule-hi);padding:2px 8px;overflow-wrap:anywhere}.ss-log small{color:var(--dim);font-family:var(--f-mono)}
 .ss-past{list-style:none;padding:0;margin:8px 0}.ss-past li{border-top:1px solid var(--rule);padding:8px 0}
-.ss-note{color:var(--dim)}.ss-err{color:#ff8f7a}.ss-ok{color:#9be29b}
+.ss-note{color:var(--dim)}
+/* the full-sheet panel: the Crew page's sheet (embed mode) over the session */
+.ss-over{position:fixed;inset:0;z-index:2147482000;background:#000b;display:flex;align-items:stretch;justify-content:center;padding:16px}
+.ss-over[hidden]{display:none}
+.ss-over .in{display:flex;flex-direction:column;width:min(1100px,100%);background:var(--void,#07090b);border:1px solid var(--rule-hi);border-radius:10px;overflow:hidden}
+.ss-over .bar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--rule-hi)}
+.ss-over iframe{flex:1;width:100%;border:0;background:var(--void,#07090b)}
+.ss-card h3 a{color:inherit;text-decoration:underline;text-decoration-color:var(--rule-hi);text-underline-offset:3px}.ss-err{color:#ff8f7a}.ss-ok{color:#9be29b}
 </style>
 <div class="eyebrow">Crew and GMs</div>
 <h1>Session</h1>
@@ -141,12 +148,12 @@ document.addEventListener('DOMContentLoaded',function(){
   function tracker(t,id,f,label,val,can){return '<div class="ss-tr"><span class="l">'+label+'</span>'+(can?'<button type="button" aria-label="'+label+' down" data-bump="'+t+':'+id+':'+f+':-1">−</button>':'')+'<span class="v">'+val+'</span>'+(can?'<button type="button" aria-label="'+label+' up" data-bump="'+t+':'+id+':'+f+':1">+</button>':'')+'</div>';}
   // charCard(): a compact Mothership sheet (PSG layout: Stats, Saves, Health, Wounds, Stress, Conditions).
   function charCard(c,removable){var d=c.data||{},can=runs()||c.player===user.id,pl=players.filter(function(p){return p.character_id===c.id;})[0];
-    return '<article class="ss-card'+(d.status==='Dead'?' down':'')+'"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="m">'+esc([d.class,d.role,pl?'played by '+(pl.user_name||''):'',d.status&&d.status!=='Active'?d.status:''].filter(Boolean).join(' · '))+'</div>'+
+    return '<article class="ss-card'+(d.status==='Dead'?' down':'')+'"><h3><a href="../crew/#sheet='+encodeURIComponent(c.id)+'" data-full="'+esc(c.id)+'" title="Open the full sheet">'+esc(d.name||'(unnamed)')+'</a></h3><div class="m">'+esc([d.class,d.role,pl?'played by '+(pl.user_name||''):'',d.status&&d.status!=='Active'?d.status:''].filter(Boolean).join(' · '))+'</div>'+
       '<div class="ss-stats">'+[['STR','str'],['SPD','spd'],['INT','int'],['CMB','cmb'],['SAN','san'],['FEAR','fear'],['BODY','body']].map(function(s){return '<div><span>'+s[0]+'</span><b>'+esc(d[s[1]]||'–')+'</b></div>';}).join('')+'</div>'+
       tracker('c',c.id,'hp','Health',esc(d.hp||'0')+' / '+esc(d.hpMax||'?'),can)+tracker('c',c.id,'wounds','Wounds',esc(d.wounds||'0')+' / '+esc(d.woundsMax||'2'),can)+tracker('c',c.id,'stress','Stress',esc(d.stress||'2')+' <small>min '+esc(d.stressMin||'2')+'</small>',can)+
       (d.armor||d.ap?'<div class="ss-tr"><span class="l">Armor</span><span>'+esc(d.armor||'')+(d.ap?' (AP '+esc(d.ap)+')':'')+'</span></div>':'')+
       '<div class="ss-chips">'+(d.conditions||[]).map(function(x){return '<span>'+esc(x)+'</span>';}).join('')+(d.conditionsOther?'<span>'+esc(d.conditionsOther)+'</span>':'')+'</div>'+
-      '<div class="acts"><a class="ss-btn" href="../crew/#sheet='+encodeURIComponent(c.id)+'" target="_blank" rel="noopener">Full sheet</a>'+
+      '<div class="acts"><a class="ss-btn" href="../crew/#sheet='+encodeURIComponent(c.id)+'" data-full="'+esc(c.id)+'">Full sheet</a>'+
       (can&&runs()?'<select data-cond="'+esc(c.id)+'" aria-label="Add a condition"><option value="">+ Condition…</option>'+CONDITIONS.filter(function(x){return (d.conditions||[]).indexOf(x)<0;}).map(function(x){return '<option>'+esc(x)+'</option>';}).join('')+'</select>':'')+
       (removable&&runs()?'<button class="ss-btn" type="button" data-uncast="character:'+esc(c.id)+'">Remove</button>':'')+'</div></article>';}
   // npcCard(): the contractor-style quick profile (Combat, Instinct, Loyalty, Wounds; PSG pp. 40–41).
@@ -168,8 +175,19 @@ document.addEventListener('DOMContentLoaded',function(){
     h+='<div class="ss-row"><span>You\'re at the table'+(c?' as <b>'+esc((c.data||{}).name||'')+'</b>':'')+'.</span><span style="flex:1"></span><button class="ss-btn" type="button" id="ssLeave">Leave the session</button></div>';
     if(c)h+='<div class="ss-cast" style="max-width:420px">'+charCard(c,false)+'</div>';
     return h+'<h2 class="sec" style="margin-top:24px">Session log</h2>'+logBox();}
+  // ---- the full-sheet panel: the Crew page in embed mode, showing just this character's full sheet (it saves as it does
+  // there). Closing it re-reads everything so the compact card shows the changes.
+  var over=document.createElement('div');over.className='ss-over';over.hidden=true;over.setAttribute('role','dialog');over.setAttribute('aria-modal','true');over.setAttribute('aria-label','Full character sheet');
+  over.innerHTML='<div class="in"><div class="bar"><b id="ssOverT"></b><span style="flex:1"></span><a class="ss-btn" id="ssOverTab" target="_blank" rel="noopener">Open in a new tab</a><button class="ss-btn pri" type="button" id="ssOverX">Back to the session</button></div><iframe title="Full character sheet"></iframe></div>';
+  document.body.appendChild(over);var frame=over.querySelector('iframe');
+  function openFull(id){var c=chars.filter(function(x){return x.id===id;})[0];$('ssOverT').textContent=c?(c.data||{}).name||'':'';
+    frame.src='../crew/?embed=1#sheet='+encodeURIComponent(id);$('ssOverTab').href='../crew/#sheet='+encodeURIComponent(id);over.hidden=false;$('ssOverX').focus();}
+  function closeFull(){over.hidden=true;frame.src='about:blank';refresh(true);}
+  $('ssOverX').onclick=closeFull;over.addEventListener('click',function(e){if(e.target===over)closeFull();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!over.hidden)closeFull();});
   // ---- wiring
   function wire(){
+    document.querySelectorAll('[data-full]').forEach(function(a){a.onclick=function(e){e.preventDefault();openFull(a.dataset.full);};});
     document.querySelectorAll('.ss-tabs [data-tab]').forEach(function(b){b.onclick=function(){if(tab==='notes'&&notesDirty)saveNotes();tab=b.dataset.tab;draw(true);};});
     var nt=$('ssNotes');if(nt)nt.oninput=function(){notesDirty=true;$('ssNotesSt').textContent='Unsaved changes';clearTimeout(notesT);notesT=setTimeout(saveNotes,NOTES_MS);};
     var sd=$('ssSound');if(sd)sd.onclick=function(){window.open('sound/','otw-soundboard','width=980,height=760');};

@@ -8,7 +8,17 @@ title: Crew
      Sheet fields follow the Mothership 1e Player's Survival Guide (character creation pp. 4-6, skills pp. 22-23, panic p. 21)
      and the Warden's Operations Manual; only game terms appear here, never rulebook text (page references instead).
      Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<script>
+// embed mode (?embed=1): the Session page shows one character's full sheet in a panel; this marks the page early so the CSS
+// below hides everything except the sheet (classList, MDN).
+if(/[?&]embed=1/.test(location.search))document.documentElement.classList.add('embed');
+</script>
 <style>
+/* embed mode: only the open sheet (site header and footer, page title, tabs, roster, player records, the Feedback button and
+   the sheet's Close button hidden) */
+html.embed header.top,html.embed footer,html.embed .crtop,html.embed .crtabs,html.embed #crState,html.embed #crRoster,html.embed [data-tab=personnel]>.cr-head,
+html.embed #plH,html.embed #plBody,html.embed .otwfb-btn,html.embed #crClose{display:none!important}
+html.embed body{padding-top:0}
 /* roster cards */
 .cr-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 20px}
 .cr-head h1{margin-bottom:0}
@@ -125,8 +135,8 @@ title: Crew
 .locb input{flex:1 1 180px;min-width:0}
 .locb .ref{flex-basis:100%;margin:0}
 </style>
-<div class="eyebrow">Of the Waters</div><h1>Crew</h1>
-<p class="cr-note">The crew is a company. People come and go; the company, its ship and the ship's AI carry on.</p>
+<div class="crtop"><div class="eyebrow">Of the Waters</div><h1>Crew</h1>
+<p class="cr-note">The crew is a company. People come and go; the company, its ship and the ship's AI carry on.</p></div>
 <nav class="crtabs" aria-label="Crew sections"><button type="button" data-go="company">Company</button><button type="button" data-go="ship">Ship &amp; AI</button><button type="button" data-go="personnel">Personnel</button><button type="button" data-go="memorial">Memorial</button><button type="button" data-go="assets">Assets &amp; ledger</button><button type="button" data-go="npcs">Contacts</button><button type="button" data-go="log">Ship's log</button></nav>
 <section data-tab="company" aria-label="Company"><div id="coBody"></div></section>
 <section data-tab="ship" aria-label="Ship and AI"><h2 class="sub2">The ship</h2><div id="shBody"></div><h2 class="sub2">The ship's AI</h2><div id="aiBody"></div><h2 class="sub2">Recovered memories</h2><div id="frBody"></div></section>
