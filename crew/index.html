@@ -472,7 +472,9 @@ document.addEventListener('DOMContentLoaded',function(){
 
   // ---- tabs: one section at a time, chosen by the address (#company, #ship...) so a tab can be linked (hashchange, MDN).
   var TABS=['company','ship','personnel','memorial','assets','npcs','log'];
-  function tab(t){if(TABS.indexOf(t)<0)t=A.user()?'company':'personnel';
+  // #sheet=<id> (the Session page's Full sheet button) opens that character's sheet on the Personnel tab once the sheets load.
+  var wantSheet=(/^sheet=(.+)$/.exec(location.hash.slice(1))||[])[1]||null;
+  function tab(t){if(/^sheet=/.test(t||''))t='personnel';if(TABS.indexOf(t)<0)t=A.user()?'company':'personnel';
     document.querySelectorAll('[data-tab]').forEach(function(s){s.hidden=s.dataset.tab!==t;});
     document.querySelectorAll('.crtabs button').forEach(function(b){b.setAttribute('aria-selected',b.dataset.go===t?'true':'false');});}
   function go(t){try{history.replaceState(null,'','#'+t);}catch(e){}tab(t);window.scrollTo(0,0);}
@@ -740,7 +742,8 @@ document.addEventListener('DOMContentLoaded',function(){
   function drawAll(force){drawCompany(force);drawShip(force);drawAI(force);drawFragments(force);drawMemorial(force);drawPlayers(force);drawLedger(force);drawLog(force);paintLoc();}
   // the other scripts' data: character sheets (Personnel) and assets (Assets), sent as events whenever they change.
   // a sheet whose player isn't in the username list yet (a first character just made): fetch the list again.
-  document.addEventListener('crew-rows',function(e){rows=e.detail.rows||[];drawCompany(false);drawShip(false);drawMemorial(false);drawPlayers(false);paintLoc();
+  document.addEventListener('crew-rows',function(e){rows=e.detail.rows||[];
+    if(wantSheet&&rows.some(function(r){return r.id===wantSheet&&!r.roster;})){var id=wantSheet;wantSheet=null;setTimeout(function(){document.dispatchEvent(new CustomEvent('crew-open',{detail:{id:id}}));},0);}drawCompany(false);drawShip(false);drawMemorial(false);drawPlayers(false);paintLoc();
     if(user&&sb&&rows.some(function(r){return r.player&&!players.some(function(p){return p.id===r.player;});}))sb.rpc('crew_players').then(function(x){if(x.data){players=x.data;drawMemorial(false);drawPlayers(false);}});});
   document.addEventListener('crew-assets',function(e){assets=e.detail.assets||[];drawCompany(false);drawShip(false);if(!ed.ai)drawAI(false);paintLoc();});
   // refresh every 15 seconds while nothing here is unsaved; reload on log in / out (and pick the default tab if none was linked).

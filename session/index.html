@@ -1,0 +1,227 @@
+---
+layout: default
+title: Session
+---
+<!-- Session mode: a GM account (holding the GM lock) starts a live session; logged-in players join it, bringing one of their
+     own characters. The running GM gets the whole table (compact sheets for every crew member and NPC in the session, with
+     Health, Wounds and Stress buttons), private session notes and the soundboard (session/sound/, opened in its own window).
+     Everyone at the table shares the session log. Only one session is live at a time. Tables game_sessions, session_players,
+     session_cast, session_gm_notes, session_log in supabase/setup.sql; the database rules decide who may do what.
+     Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<style>
+.ss-live{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:10px 14px;border:1px solid var(--warm);border-radius:8px;margin:12px 0}
+.ss-live .dot{width:10px;height:10px;border-radius:50%;background:#ff5a4a;box-shadow:0 0 8px #ff5a4a;animation:ssb 1.6s infinite}
+@keyframes ssb{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.ss-live .dot{animation:none}}
+.ss-live b{font:700 18px/1.2 var(--f-display)}.ss-live .m{font:500 11px/1.4 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
+.ss-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:14px 0 8px;border-bottom:1px solid var(--rule-hi)}
+.ss-tabs button{all:unset;cursor:pointer;padding:9px 12px;font:600 12px/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
+.ss-tabs button[aria-selected=true]{color:var(--warm);border-bottom-color:var(--warm)}
+.ss-btn{font:600 11px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:8px 11px;border-radius:5px;border:1px solid var(--rule-hi);background:transparent;color:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+.ss-btn.pri{background:var(--warm);border-color:var(--warm);color:#111}.ss-btn.warn{border-color:#ff8f7a;color:#ff8f7a}
+.ss-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.ss input[type=text],.ss select,.ss textarea{box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--rule-hi);background:transparent;color:inherit;font:inherit}
+.ss textarea{width:100%;min-height:90px;resize:vertical}.ss textarea.notes{min-height:380px;font:14px/1.5 var(--f-mono)}
+.ss label.f{display:flex;flex-direction:column;gap:4px;font:600 11px/1.3 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.ss-cast{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;margin-top:10px}
+.ss-card{border:1px solid var(--rule-hi);border-radius:8px;background:var(--panel);padding:12px 14px;min-width:0}
+.ss-card.npc{border-style:dashed}.ss-card.down{opacity:.6}
+.ss-card h3{margin:0;font:700 19px/1.2 var(--f-display);overflow-wrap:anywhere}
+.ss-card .m{font:500 10px/1.5 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.ss-stats{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0;text-align:center}
+.ss-stats div{border:1px solid var(--rule);border-radius:4px;padding:3px 0}.ss-stats span{display:block;font:600 9px/1.2 var(--f-mono);color:var(--dim)}.ss-stats b{font:600 15px/1.2 var(--f-mono)}
+.ss-tr{display:flex;align-items:center;gap:6px;margin:4px 0;font:14px/1.3 var(--f-mono)}.ss-tr .l{width:64px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
+.ss-tr button{all:unset;cursor:pointer;width:26px;height:26px;text-align:center;border:1px solid var(--rule-hi);border-radius:4px;font:700 15px/26px var(--f-mono)}
+.ss-tr button:focus-visible{outline:2px solid var(--accent)}.ss-tr .v{min-width:52px;text-align:center}
+.ss-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.ss-chips span{font:600 10px/1 var(--f-mono);letter-spacing:.05em;border:1px solid #ff8f7a;color:#ff8f7a;border-radius:3px;padding:3px 5px}
+.ss-card .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ss-log{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:520px;overflow:auto}
+.ss-log div{border-left:2px solid var(--rule-hi);padding:2px 8px;overflow-wrap:anywhere}.ss-log small{color:var(--dim);font-family:var(--f-mono)}
+.ss-past{list-style:none;padding:0;margin:8px 0}.ss-past li{border-top:1px solid var(--rule);padding:8px 0}
+.ss-note{color:var(--dim)}.ss-err{color:#ff8f7a}.ss-ok{color:#9be29b}
+</style>
+<div class="eyebrow">Crew and GMs</div>
+<h1>Session</h1>
+<p class="ss-note" id="ssState">Checking your login…</p>
+<div class="ss" id="ss"></div>
+<script>
+// waits for the site login (assets/auth.js loads after the page content; DOMContentLoaded, MDN).
+document.addEventListener('DOMContentLoaded',function(){
+  // A = shared login; sb = client; user; owner. live = the live session (or null); players = who joined; cast = extra crew
+  // and NPCs the GM brought in; chars = all character sheets; npcs = contacts (NPC records the rules let this login see);
+  // log = the live session's log; notes = the GM's private notes ({body, updated_at}); past = ended sessions.
+  var A=window.OTWAuth,sb=null,user=null,owner=false,live=null,players=[],cast=[],chars=[],npcs=[],log=[],notes=null,past=[];
+  // tab = the GM's open tab; msg = a status line; notesDirty/notesT = the notes autosave.
+  var tab='table',msg='',msgOk=false,notesDirty=false,notesT=0;
+  // refresh period, notes autosave delay, how many past sessions are listed (choices; parameter register).
+  var POLL_MS=8000,NOTES_MS=2000,PAST_N=20;
+  var CONDITIONS=['Coward','Frightened','Nightmares','Loss of Confidence','Deflated','Doomed','Haunted','Spiraling'];
+  var $=function(id){return document.getElementById(id);};
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function when(t){return t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';}
+  function num(v){var n=parseInt(v,10);return isNaN(n)?0:n;}
+  // runs(): this login runs the live session (its GM, holding the GM lock), or is the owner (as the rules).
+  function runs(){return !!(live&&user&&((live.gm===user.id&&A.gm())||owner));}
+  function mine(){return live?players.filter(function(p){return p.user_id===user.id;})[0]:null;}
+  // put(): redraw a box unless someone is typing in it (the refresh must not steal the cursor).
+  function put(box,h){var a=document.activeElement;if(box.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return false;box.innerHTML=h;return true;}
+  // ---- loading
+  function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
+      if(!user){$('ssState').innerHTML='Session mode is for the crew and GMs. <a href="#" id="ssLogin">Log in</a> to join a session, or with a GM account to run one.';$('ss').innerHTML='';$('ssLogin').onclick=function(e){e.preventDefault();A.open();};return;}
+      return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);return refresh(true);});})
+    .catch(function(e){$('ssState').textContent='Could not load session mode ('+(e.message||e)+'). If the database setup is older than this page, rerun supabase/setup.sql.';});}
+  // refresh(): the live session and everything around it (players, cast, sheets, NPCs, log, GM notes), or past sessions.
+  function refresh(force){if(!user||!sb)return Promise.resolve();
+    return sb.from('game_sessions').select('*').order('started_at',{ascending:false}).limit(PAST_N+1).then(function(r){if(r.error)throw r.error;
+      var all=r.data||[];live=all.filter(function(s){return s.status==='live';})[0]||null;past=all.filter(function(s){return s.status!=='live';}).slice(0,PAST_N);
+      if(!live){players=[];cast=[];log=[];notes=null;return;}
+      var q=[sb.from('session_players').select('*').eq('session_id',live.id).order('joined_at'),sb.from('session_cast').select('*').eq('session_id',live.id).order('added_at'),
+        sb.from('characters').select('id,player,data,updated_at,updated_by'),sb.from('crew_records').select('id,data,gm_only,updated_at').eq('kind','npc'),
+        sb.from('session_log').select('*').eq('session_id',live.id).order('created_at')];
+      if(live.gm===user.id)q.push(sb.from('session_gm_notes').select('body,updated_at').eq('session_id',live.id));
+      return Promise.all(q).then(function(x){players=x[0].data||[];cast=x[1].data||[];chars=x[2].data||[];npcs=x[3].data||[];log=x[4].data||[];
+        if(x[5]&&!notesDirty)notes=(x[5].data&&x[5].data[0])||{body:''};});})
+    .then(function(){draw(force);}).catch(function(e){msg='Could not refresh: '+(e.message||e);msgOk=false;draw(true);});}
+  // ---- drawing
+  function draw(force){var box=$('ss');
+    $('ssState').textContent='Signed in as '+A.username(user.email)+(A.gm()?' (GM)':'')+'.';
+    if(!live){put(box,noSession())||0;wireStart();wirePast();return;}
+    var h=banner();
+    if(runs())h+=gmView();else h+=playerView();
+    if(msg)h+='<p class="'+(msgOk?'ss-ok':'ss-err')+'" role="status">'+esc(msg)+'</p>';
+    // a forced redraw (after a button press) keeps whatever was being typed in the text boxes (by id).
+    var keep={};box.querySelectorAll('input[type=text][id],textarea[id]').forEach(function(i){keep[i.id]=i.value;});
+    if(force?(box.innerHTML=h,true):put(box,h)){Object.keys(keep).forEach(function(k){var i=$(k);if(i&&keep[k]&&k!=='ssNotes')i.value=keep[k];});wire();}}
+  // the live banner: title, episode, GM, when it started, who is at the table (and with which character).
+  function banner(){var at=players.map(function(p){var c=chars.filter(function(x){return x.id===p.character_id;})[0];return esc(p.user_name||'someone')+(c?' as '+esc((c.data||{}).name||'(unnamed)'):'');}).join(', ');
+    return '<div class="ss-live"><span class="dot" aria-hidden="true"></span><b>'+esc(live.title)+'</b><span class="m">'+(live.episode?'Episode '+esc(live.episode)+' · ':'')+'GM '+esc(live.gm_name||'')+' · started '+esc(when(live.started_at))+'</span>'+
+      '<span class="m" style="flex-basis:100%">At the table: '+(at||'no one yet')+'</span></div>';}
+  // no live session: a GM can start one; everyone sees recent sessions and can read their logs.
+  function noSession(){var h='<p>No session is running right now.</p>';
+    if(A.gm())h+='<h2 class="sec">Start a session</h2><div class="ss-row"><label class="f" style="flex:1 1 260px">Title<input type="text" id="ssTitle" maxlength="120" placeholder="e.g. The Salerno job, part 2"></label><label class="f" style="width:110px">Episode<input type="text" id="ssEp" maxlength="80"></label></div>'+
+      '<div class="ss-row"><button class="ss-btn pri" type="button" id="ssStart">Start session</button><span class="ss-note">Players logged in will see it and can join.</span></div>';
+    else if(user&&/_gm$/i.test(user.email.split('@')[0]))h+='<p class="ss-note">This GM account doesn\'t hold the GM lock on this device, so it can\'t start a session. Log out and in again.</p>';
+    else h+='<p class="ss-note">When a GM starts one, it shows here (and in the header) and you can join.</p>';
+    if(msg)h+='<p class="'+(msgOk?'ss-ok':'ss-err')+'" role="status">'+esc(msg)+'</p>';
+    h+='<h2 class="sec" style="margin-top:28px">Recent sessions</h2>'+(past.length?'<ul class="ss-past">'+past.map(function(s){return '<li><b>'+esc(s.title)+'</b> <span class="ss-note">'+(s.episode?'Episode '+esc(s.episode)+' · ':'')+'GM '+esc(s.gm_name||'')+' · '+esc(when(s.started_at))+'</span> <button class="ss-btn" type="button" data-pastlog="'+esc(s.id)+'">Log</button><div data-pl="'+esc(s.id)+'"></div></li>';}).join('')+'</ul>':'<p class="ss-note">None yet.</p>');
+    return h;}
+  function wireStart(){var b=$('ssStart');if(!b)return;b.onclick=function(){var t=$('ssTitle').value.trim();if(!t){msg='Give the session a title.';msgOk=false;draw(true);return;}
+      // start: insert a live session as this GM (the rules require the GM lock, and allow only one live session).
+      sb.from('game_sessions').insert({title:t.slice(0,120),episode:$('ssEp').value.trim().slice(0,80)||null,gm:user.id}).select('id').then(function(r){if(r.error)throw r.error;msg='';tab='table';return refresh(true);})
+        .then(function(){document.dispatchEvent(new CustomEvent('otw-session'));})
+        .catch(function(e){msg=/one_live|duplicate/i.test(e.message||'')?'Another session is already live. It has to end before a new one starts.':(/row-level/i.test(e.message||'')?'Only a GM account holding the GM lock can start a session.':'Could not start: '+(e.message||e));msgOk=false;draw(true);});};}
+  function wirePast(){document.querySelectorAll('[data-pastlog]').forEach(function(b){b.onclick=function(){var id=b.dataset.pastlog,el=document.querySelector('[data-pl="'+id+'"]');if(el.innerHTML){el.innerHTML='';return;}
+      sb.from('session_log').select('author_name,body,created_at').eq('session_id',id).order('created_at').then(function(r){el.innerHTML='<div class="ss-log">'+((r.data||[]).map(logLine).join('')||'<p class="ss-note">Nothing was logged.</p>')+'</div>';});};});}
+  function logLine(l){return '<div><small>'+esc(when(l.created_at))+' · '+esc(l.author_name||'')+'</small><br>'+esc(l.body).replace(/\n/g,'<br>')+'</div>';}
+  // ---- the GM's view: tabs Table, Notes, Sound, Log; End session.
+  function gmView(){var h='<nav class="ss-tabs" aria-label="Session tools">'+[['table','Table'],['notes','Notes'],['sound','Sound'],['log','Log']].filter(function(t){return t[0]!=='notes'||live.gm===user.id;}).map(function(t){return '<button type="button" data-tab="'+t[0]+'" aria-selected="'+(tab===t[0])+'">'+t[1]+'</button>';}).join('')+'</nav>';
+    if(tab==='table')h+=tableTab();
+    if(tab==='notes'&&live.gm===user.id)h+='<p class="ss-note">Only you (this GM account) can read these, during and after the session.</p><textarea class="notes" id="ssNotes" aria-label="Session notes">'+esc(notes?notes.body:'')+'</textarea><p class="ss-note" id="ssNotesSt">'+(notesDirty?'Unsaved changes':notes&&notes.updated_at?'Saved '+esc(when(notes.updated_at)):'')+'</p>';
+    if(tab==='sound')h+='<p>The soundboard plays sound files from your own computer (for example a sounds folder in your vault). Nothing is uploaded; players hear it through Discord.</p>'+
+      '<div class="ss-row"><button class="ss-btn pri" type="button" id="ssSound">Open the soundboard</button><span class="ss-note">It opens in its own window so the sound keeps playing while you move between pages.</span></div>'+
+      '<p class="ss-note">To send it to the players: in Discord, <b>Share your screen</b> → the browser window → tick <b>Also share application audio</b> (Discord\'s wording may vary). For better quality, Kenku FM can play into the voice channel instead.</p>';
+    if(tab==='log')h+=logBox();
+    h+='<div class="ss-row" style="margin-top:28px;border-top:1px solid var(--rule);padding-top:14px"><label class="chk"><input type="checkbox" id="ssRecap" checked> Put the session log in the Ship\'s log as a draft Recap</label><span style="flex:1"></span><button class="ss-btn warn" type="button" id="ssEnd">End session</button></div>';
+    return h;}
+  // the Table tab: every character at the table (players' own, plus crew the GM brought in) and every NPC in the session.
+  function tableTab(){var ids=[],h='';
+    players.forEach(function(p){if(p.character_id&&ids.indexOf(p.character_id)<0)ids.push(p.character_id);});
+    cast.filter(function(c){return c.kind==='character';}).forEach(function(c){if(ids.indexOf(c.ref)<0)ids.push(c.ref);});
+    var nids=cast.filter(function(c){return c.kind==='npc';}).map(function(c){return c.ref;});
+    // the "bring in" lists: crew not dead or retired and not already here; NPCs not already here.
+    var moreC=chars.filter(function(c){var s=(c.data||{}).status;return ids.indexOf(c.id)<0&&s!=='Dead'&&s!=='Retired';}),moreN=npcs.filter(function(n){return nids.indexOf(n.id)<0&&(n.data||{}).status!=='Dead';});
+    h+='<div class="ss-row"><select id="ssAdd" aria-label="Bring into the session"><option value="">Bring in a crew member or NPC…</option>'+
+      (moreC.length?'<optgroup label="Crew">'+moreC.map(function(c){return '<option value="character:'+esc(c.id)+'">'+esc((c.data||{}).name||'(unnamed)')+'</option>';}).join('')+'</optgroup>':'')+
+      (moreN.length?'<optgroup label="NPCs">'+moreN.map(function(n){return '<option value="npc:'+esc(n.id)+'">'+esc((n.data||{}).name||'(unnamed)')+(n.gm_only?' (GM only)':'')+'</option>';}).join('')+'</optgroup>':'')+
+      '</select><button class="ss-btn" type="button" id="ssAddB">Add</button></div>';
+    h+='<div class="ss-cast">'+ids.map(function(id){var c=chars.filter(function(x){return x.id===id;})[0];return c?charCard(c,!players.some(function(p){return p.character_id===id;})):'';}).join('')+
+      nids.map(function(id){var n=npcs.filter(function(x){return x.id===id;})[0];return n?npcCard(n):'';}).join('')+'</div>';
+    if(!ids.length&&!nids.length)h+='<p class="ss-note">No one yet. Players appear here when they join with a character; bring in other crew and NPCs above.</p>';
+    return h;}
+  // tracker(row, field, label, value text, can): a line with − and + buttons (data-bump="table:id:field:delta").
+  function tracker(t,id,f,label,val,can){return '<div class="ss-tr"><span class="l">'+label+'</span>'+(can?'<button type="button" aria-label="'+label+' down" data-bump="'+t+':'+id+':'+f+':-1">−</button>':'')+'<span class="v">'+val+'</span>'+(can?'<button type="button" aria-label="'+label+' up" data-bump="'+t+':'+id+':'+f+':1">+</button>':'')+'</div>';}
+  // charCard(): a compact Mothership sheet (PSG layout: Stats, Saves, Health, Wounds, Stress, Conditions).
+  function charCard(c,removable){var d=c.data||{},can=runs()||c.player===user.id,pl=players.filter(function(p){return p.character_id===c.id;})[0];
+    return '<article class="ss-card'+(d.status==='Dead'?' down':'')+'"><h3>'+esc(d.name||'(unnamed)')+'</h3><div class="m">'+esc([d.class,d.role,pl?'played by '+(pl.user_name||''):'',d.status&&d.status!=='Active'?d.status:''].filter(Boolean).join(' · '))+'</div>'+
+      '<div class="ss-stats">'+[['STR','str'],['SPD','spd'],['INT','int'],['CMB','cmb'],['SAN','san'],['FEAR','fear'],['BODY','body']].map(function(s){return '<div><span>'+s[0]+'</span><b>'+esc(d[s[1]]||'–')+'</b></div>';}).join('')+'</div>'+
+      tracker('c',c.id,'hp','Health',esc(d.hp||'0')+' / '+esc(d.hpMax||'?'),can)+tracker('c',c.id,'wounds','Wounds',esc(d.wounds||'0')+' / '+esc(d.woundsMax||'2'),can)+tracker('c',c.id,'stress','Stress',esc(d.stress||'2')+' <small>min '+esc(d.stressMin||'2')+'</small>',can)+
+      (d.armor||d.ap?'<div class="ss-tr"><span class="l">Armor</span><span>'+esc(d.armor||'')+(d.ap?' (AP '+esc(d.ap)+')':'')+'</span></div>':'')+
+      '<div class="ss-chips">'+(d.conditions||[]).map(function(x){return '<span>'+esc(x)+'</span>';}).join('')+(d.conditionsOther?'<span>'+esc(d.conditionsOther)+'</span>':'')+'</div>'+
+      '<div class="acts"><a class="ss-btn" href="../crew/#sheet='+encodeURIComponent(c.id)+'" target="_blank" rel="noopener">Full sheet</a>'+
+      (can&&runs()?'<select data-cond="'+esc(c.id)+'" aria-label="Add a condition"><option value="">+ Condition…</option>'+CONDITIONS.filter(function(x){return (d.conditions||[]).indexOf(x)<0;}).map(function(x){return '<option>'+esc(x)+'</option>';}).join('')+'</select>':'')+
+      (removable&&runs()?'<button class="ss-btn" type="button" data-uncast="character:'+esc(c.id)+'">Remove</button>':'')+'</div></article>';}
+  // npcCard(): the contractor-style quick profile (Combat, Instinct, Loyalty, Wounds; PSG pp. 40–41).
+  function npcCard(n){var d=n.data||{};
+    return '<article class="ss-card npc'+(d.status==='Dead'?' down':'')+'"><h3>'+esc(d.name||'(unnamed)')+(n.gm_only?' <small class="m">GM only</small>':'')+'</h3><div class="m">NPC · '+esc([d.occupation,d.affiliation,d.status].filter(Boolean).join(' · '))+'</div>'+
+      '<div class="ss-stats" style="grid-template-columns:repeat(3,1fr)">'+[['COMBAT','combat'],['INSTINCT','instinct'],['LOYALTY','loyalty']].map(function(s){return '<div><span>'+s[0]+'</span><b>'+esc(d[s[1]]||'–')+'</b></div>';}).join('')+'</div>'+
+      tracker('n',n.id,'wounds','Wounds',esc(d.wounds||'0')+' / '+esc(d.woundsMax||'1'),runs())+
+      (d.motivation?'<p class="m" style="text-transform:none;letter-spacing:0">Wants: '+esc(d.motivation)+'</p>':'')+(d.summary?'<p style="margin:6px 0 0">'+esc(d.summary)+'</p>':'')+
+      '<div class="acts"><a class="ss-btn" href="../crew/#npcs" target="_blank" rel="noopener">Contacts</a>'+(runs()?'<button class="ss-btn" type="button" data-uncast="npc:'+esc(n.id)+'">Remove</button>':'')+'</div></article>';}
+  function logBox(){var can=runs()||!!mine();return '<div class="ss-log" id="ssLog">'+(log.map(logLine).join('')||'<p class="ss-note">Nothing logged yet.</p>')+'</div>'+
+    (can?'<label class="f">Add to the log<textarea id="ssLogIn" maxlength="4000" placeholder="What happened, a clue, a ruling… (Ctrl+Enter adds it)"></textarea></label><div class="ss-row"><button class="ss-btn pri" type="button" id="ssLogB">Add</button></div>':'');}
+  // ---- the players' view: join with one of your characters; then your sheet, the log, and Leave.
+  function playerView(){var me=mine(),h='';
+    if(!me){var own=chars.filter(function(c){var s=(c.data||{}).status;return c.player===user.id&&s!=='Dead'&&s!=='Retired';});
+      h+='<h2 class="sec">Join the session</h2><div class="ss-row"><select id="ssChar" aria-label="Your character">'+own.map(function(c){return '<option value="'+esc(c.id)+'">'+esc((c.data||{}).name||'(unnamed)')+'</option>';}).join('')+'<option value="">Join without a character</option></select><button class="ss-btn pri" type="button" id="ssJoin">Join</button></div>'+
+        (own.length?'':'<p class="ss-note">You have no living character yet; make one on the <a href="../crew/#personnel">Crew page</a> or join without one.</p>');
+      return h+'<h2 class="sec" style="margin-top:24px">Session log</h2>'+logBox();}
+    var c=chars.filter(function(x){return x.id===me.character_id;})[0];
+    h+='<div class="ss-row"><span>You\'re at the table'+(c?' as <b>'+esc((c.data||{}).name||'')+'</b>':'')+'.</span><span style="flex:1"></span><button class="ss-btn" type="button" id="ssLeave">Leave the session</button></div>';
+    if(c)h+='<div class="ss-cast" style="max-width:420px">'+charCard(c,false)+'</div>';
+    return h+'<h2 class="sec" style="margin-top:24px">Session log</h2>'+logBox();}
+  // ---- wiring
+  function wire(){
+    document.querySelectorAll('.ss-tabs [data-tab]').forEach(function(b){b.onclick=function(){if(tab==='notes'&&notesDirty)saveNotes();tab=b.dataset.tab;draw(true);};});
+    var nt=$('ssNotes');if(nt)nt.oninput=function(){notesDirty=true;$('ssNotesSt').textContent='Unsaved changes';clearTimeout(notesT);notesT=setTimeout(saveNotes,NOTES_MS);};
+    var sd=$('ssSound');if(sd)sd.onclick=function(){window.open('sound/','otw-soundboard','width=980,height=760');};
+    var lb=$('ssLogB');if(lb){var li=$('ssLogIn');var add=function(){var v=li.value.trim();if(!v)return;lb.disabled=true;
+        sb.from('session_log').insert({session_id:live.id,author:user.id,body:v.slice(0,4000)}).then(function(r){if(r.error)throw r.error;li.value='';return refresh(true);}).catch(function(e){msg='Could not add: '+(e.message||e);msgOk=false;draw(true);});};
+      lb.onclick=add;li.addEventListener('keydown',function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();add();}});}
+    var lg=$('ssLog');if(lg)lg.scrollTop=lg.scrollHeight;
+    var jn=$('ssJoin');if(jn)jn.onclick=function(){var cid=$('ssChar').value||null;
+      sb.from('session_players').insert({session_id:live.id,user_id:user.id,character_id:cid}).then(function(r){if(r.error)throw r.error;msg='';return refresh(true);}).catch(function(e){msg='Could not join: '+(e.message||e);msgOk=false;draw(true);});};
+    var lv=$('ssLeave');if(lv)lv.onclick=function(){if(!confirm('Leave the session?'))return;sb.from('session_players').delete().eq('session_id',live.id).eq('user_id',user.id).then(function(){return refresh(true);});};
+    var ab=$('ssAddB');if(ab)ab.onclick=function(){var v=$('ssAdd').value;if(!v)return;var p=v.split(':');
+      sb.from('session_cast').insert({session_id:live.id,kind:p[0],ref:p[1]}).then(function(r){if(r.error)throw r.error;return refresh(true);}).catch(function(e){msg='Could not add: '+(e.message||e);msgOk=false;draw(true);});};
+    document.querySelectorAll('[data-uncast]').forEach(function(b){b.onclick=function(){var p=b.dataset.uncast.split(':');
+      sb.from('session_cast').delete().eq('session_id',live.id).eq('kind',p[0]).eq('ref',p[1]).then(function(){return refresh(true);});};});
+    document.querySelectorAll('[data-bump]').forEach(function(b){b.onclick=function(){var p=b.dataset.bump.split(':');bump(p[0],p[1],p[2],+p[3]);};});
+    document.querySelectorAll('[data-cond]').forEach(function(s){s.onchange=function(){if(!s.value)return;var c=chars.filter(function(x){return x.id===s.dataset.cond;})[0];if(!c)return;
+      change('c',c,function(d){d.conditions=(d.conditions||[]).concat([s.value]);});};});
+    var en=$('ssEnd');if(en)en.onclick=endSession;}
+  // bump(): Health / Wounds / Stress up or down by one on a sheet or NPC; Health stays within 0..max, Wounds 0..max,
+  // Stress not below its minimum (PSG: Minimum Stress).
+  function bump(t,id,f,delta){var row=(t==='c'?chars:npcs).filter(function(x){return x.id===id;})[0];if(!row)return;
+    change(t,row,function(d){var v=num(d[f])+delta;
+      if(f==='hp')v=Math.max(0,d.hpMax?Math.min(v,num(d.hpMax)):v);
+      if(f==='wounds')v=Math.max(0,Math.min(v,num(d.woundsMax||(t==='c'?2:1))));
+      if(f==='stress')v=Math.max(num(d.stressMin||2),v);
+      d[f]=String(v);});}
+  // change(): applies an edit and saves it only if nobody saved that sheet in between (updated_at unchanged); on a clash it
+  // re-reads the latest copy and applies the edit to that once (so a player's own change is never lost).
+  function change(t,row,fn,retry){var table=t==='c'?'characters':'crew_records',d=JSON.parse(JSON.stringify(row.data||{}));fn(d);
+    sb.from(table).update({data:d}).eq('id',row.id).eq('updated_at',row.updated_at).select('id,data,updated_at').then(function(r){if(r.error)throw r.error;
+      if(!r.data||!r.data.length){if(retry)throw new Error('it changed again; try once more');
+        return sb.from(table).select('id,data,updated_at').eq('id',row.id).then(function(x){if(x.data&&x.data[0]){row.data=x.data[0].data;row.updated_at=x.data[0].updated_at;}change(t,row,fn,true);});}
+      row.data=r.data[0].data;row.updated_at=r.data[0].updated_at;msg='';draw(true);})
+      .catch(function(e){msg='Could not save '+((row.data||{}).name||'')+': '+(e.message||e);msgOk=false;draw(true);});}
+  // saveNotes(): the GM's private notes (insert or replace; upsert, supabase-js docs).
+  function saveNotes(){clearTimeout(notesT);var nt=$('ssNotes');if(!live||!nt)return;var body=nt.value;
+    sb.from('session_gm_notes').upsert({session_id:live.id,body:body}).select('body,updated_at').then(function(r){if(r.error)throw r.error;notes=r.data[0];notesDirty=false;var st=$('ssNotesSt');if(st)st.textContent='Saved '+when(notes.updated_at);})
+      .catch(function(e){var st=$('ssNotesSt');if(st)st.textContent='Could not save the notes: '+(e.message||e);});}
+  // endSession(): saves notes, optionally writes the log into the Ship's log as a draft Recap (Crew page), then ends it.
+  function endSession(){if(!confirm('End "'+live.title+'" for everyone?'))return;if(notesDirty)saveNotes();var s=live,recap=$('ssRecap')&&$('ssRecap').checked;
+    var t=new Date(),day=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+    (recap&&log.length?sb.from('crew_records').insert({kind:'log',gm_only:true,created_by:user.id,data:{date:day,type:'Recap',title:s.title,episode:s.episode||'',body:log.map(function(l){return (l.author_name||'')+': '+l.body;}).join('\n\n'),sessionId:s.id}}):Promise.resolve({}))
+      .then(function(r){if(r&&r.error)throw r.error;return sb.from('game_sessions').update({status:'ended'}).eq('id',s.id).select('id');})
+      .then(function(r){if(r.error)throw r.error;msg='Session ended.'+(recap&&log.length?' A draft Recap is waiting in the Ship\'s log (Crew page).':'');msgOk=true;document.dispatchEvent(new CustomEvent('otw-session'));return refresh(true);})
+      .catch(function(e){msg='Could not end the session: '+(e.message||e);msgOk=false;draw(true);});}
+  // keep up to date while visible (players' trackers, joins, the log); at once when the tab comes back into view.
+  setInterval(function(){if(user&&!document.hidden&&!notesDirty)refresh(false);},POLL_MS);
+  document.addEventListener('visibilitychange',function(){if(user&&!document.hidden&&!notesDirty)refresh(false);});
+  window.addEventListener('beforeunload',function(e){if(notesDirty){saveNotes();e.preventDefault();e.returnValue='';}});
+  // reload when the signed-in account (or its GM status) changes; the login script may have announced itself already.
+  var seen=(A.user()&&A.user().id)||'';var seenGm=A.gm();
+  document.addEventListener('otw-auth',function(e){var u=e.detail&&e.detail.user,id=u?u.id:'';if(id===seen&&A.gm()===seenGm)return;seen=id;seenGm=A.gm();load();});
+  load();
+});
+</script>

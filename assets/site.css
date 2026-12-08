@@ -58,6 +58,7 @@ footer .wrap{padding-block:18px}
 /* the header's Messages / Inbox links for logins (assets/auth.js), styled like the nav, with a count of unread / new items */
 .auth-nav{font:500 12px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);text-decoration:none;padding:6px 0;white-space:nowrap}
 .auth-nav:hover,.auth-nav[aria-current]{color:var(--fg)}
+.auth-n.live{background:#ff5a4a;color:#fff}
 .auth-n{display:inline-block;min-width:15px;margin-left:5px;padding:2px 4px;border-radius:8px;background:var(--accent);color:var(--void);font-size:10px;text-align:center;letter-spacing:0}
 .auth-cta{font:600 13px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--void);background:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:9px 14px;cursor:pointer}
 .auth-cta:hover{background:#b5e8ff}

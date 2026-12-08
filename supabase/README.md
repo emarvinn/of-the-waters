@@ -78,6 +78,20 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 - **Inbox** (`/inbox/`), only for the account in the `owner` table, which should be your `elias_GM` account (step 4 of the setup above). Two tabs: **Feedback** and **Map change requests** (the `proposals` queue). For each: status (feedback new / seen / planned / done / declined; requests pending / reviewed / dismissed), a reply the sender sees under their Feedback button, Delete, and **Message them** for logged-in senders. Applying a map change still happens in the vault starmap (**Website: queue and publish** → Review). The header shows **Inbox** with the number of new notes plus pending requests.
 - **Messages** (`/messages/`), logins only: **public** conversations (every login reads and replies), **group** (people you choose) and **private** (one other person; writing again to the same person adds to the same conversation). Unread conversations get a dot, and the header's **Messages** link shows how many. Authors can edit and delete their own posts; whoever started a conversation can delete it; the site manager can remove posts and conversations in public ones. Private and group conversations are hidden from everyone else on the site, the site manager included (as with guest GMs' notes, the Supabase dashboard can still see them: "hidden only"). Tables `threads`, `thread_members`, `thread_reads`, `messages`; functions `start_thread()`, `message_directory()`, `in_thread()`.
 
+## Session mode (`/session/`) and the soundboard (`/session/sound/`)
+
+- **Starting:** a GM account holding the GM lock opens **Session** in the header and starts a session (title, episode). Only one session can be live at a time (`game_sessions_one_live`); the header shows **Session LIVE** to every login while it runs.
+- **Joining:** logged-in players open Session and **Join**, bringing one of their own living characters (or none). They see their own compact sheet (Health, Wounds, Stress buttons), who is at the table, and the shared **session log**, which they can add to. They can leave at any time.
+- **The running GM** (the account that started it, while it holds the GM lock; the site manager has the same controls) gets four tabs:
+  - **Table:** compact sheets (Stats, Saves, Health, Wounds, Stress, Armor, Conditions; NPCs with Combat, Instinct, Loyalty, Wounds) for every character at the table and every crew member or NPC the GM brings in, with buttons that save straight to the Crew page's records. Health stays within 0..max, Wounds within 0..max, Stress not below its minimum. **Full sheet** opens the full Crew page sheet (`/crew/#sheet=<id>`).
+  - **Notes:** private session notes, saved as you type; only the GM account that started the session can read them (not even the site manager, as with guest GMs' notes; "hidden only").
+  - **Sound:** opens the soundboard in its own window.
+  - **Log:** the shared session log.
+  - **End session:** ends it for everyone and, if ticked, puts the session log into the Ship's log as a draft Recap.
+- **Soundboard:** plays sound files from the GM's own computer (choose a folder, for example a sounds folder in the vault). Nothing is uploaded or stored on the site. Ambient beds loop and fade in and out (one at a time, or layered); one-shots are a pad grid on keys 1–0 and Q–P; Esc stops everything. Files in a folder named ambient / ambience / atmos / beds / loops / music start as beds, anything else as one-shots; ⇄ switches a sound, remembered in that browser. In Chrome and Edge the folder is remembered and only needs permission again. Players hear it through Discord: share the window with application audio, or use Kenku FM. Other pages can trigger sounds later through `BroadcastChannel('otw-sound')` with `{pad: name}` or `{bed: name, on}`.
+- **The GM lock** (unchanged, confirmed 2026-12-07 on a local copy of the database): one person per GM account at a time; a second device on the same GM account is refused while the first is active, and gets in once the first logs out or 2 minutes after its page closes. Different GM accounts can be logged in at the same time, but only one session can be live.
+- Tables `game_sessions`, `session_players`, `session_cast`, `session_gm_notes`, `session_log`; functions `runs_session()`, `at_table()`, `is_live()`.
+
 ## Parameter register
 
 | Parameter | Value | Source | Role |
@@ -130,3 +144,14 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 | Messages refresh | every 10 s while the page is visible, and at once when it comes back into view | Choice: quick enough for chat between sessions, light on the free plan | `POLL_MS` in `messages/index.html` |
 | Messages shown per conversation | latest 500 | Choice | `MAX_MSGS` in `messages/index.html` |
 | Header counts refresh | every 60 s, and when a tab comes back into view | Choice | `COUNT_MS` in `assets/auth.js` |
+| Live sessions at once | 1 | The user, 2026-12-07 ("start a session … players can join") | `game_sessions_one_live` |
+| Session page refresh | every 8 s while visible, and at once when the tab comes back | Choice: trackers and the log stay current during play | `POLL_MS` in `session/index.html` |
+| GM notes autosave | 2 s after typing stops | Choice (same as the sheets) | `NOTES_MS` in `session/index.html` |
+| GM notes length | 100,000 characters | Choice | `session_gm_notes.body` check |
+| Session log entry length | 4,000 characters | Choice | `session_log.body` check |
+| Tracker limits | Health 0..Max Health; Wounds 0..Max Wounds (2 for characters, 1 for NPCs if blank); Stress not below Minimum Stress (2 if blank) | Player's Survival Guide pp. 4–5 (starting Wounds, Minimum Stress; referenced, not quoted) | `bump()` in `session/index.html` |
+| Conditions list | Coward, Frightened, Nightmares, Loss of Confidence, Deflated, Doomed, Haunted, Spiraling | The Panic table's conditions (as on the Crew page) | `CONDITIONS` in `session/index.html` |
+| Soundboard bed folders | ambient, ambience, atmos…, beds, loops, music | Choice | `BEDDIR` in `session/sound/index.html` |
+| Soundboard keys | 1–0, Q–P for the first 20 one-shots; Esc stops all | Choice | `KEYS` in `session/sound/index.html` |
+| Soundboard fade | 3 s default (0–8 s slider) | Choice: smooth changes between scenes | `fadeS` in `session/sound/index.html` |
+| Audio file types | mp3, ogg, oga, opus, wav, m4a, aac, flac, webm | What current browsers play (MDN, media formats) | `AUDIO` in `session/sound/index.html` |

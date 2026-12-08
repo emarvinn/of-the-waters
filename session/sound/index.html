@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundboard · Of the Waters</title>
+<link rel="stylesheet" href="../../assets/site.css">
+<!-- The GM's soundboard for session mode (opened from the Session page in its own window, so sound keeps playing while the GM
+     moves between pages). It plays sound files from the GM's own computer (for example a sounds folder in the Obsidian vault):
+     nothing is uploaded or stored on the website. Players hear it through Discord (screen share with application audio, or
+     Kenku FM). Built to the plan of the "Web app soundboard for Mothership" chat.
+     - Ambient beds: looping, faded in and out (one at a time by default, or layered).
+     - One-shots: a pad grid with keyboard keys 1–0 and Q–P.
+     - Files in a folder whose name suggests ambience (ambient, ambience, atmos, beds, loops, music) start as beds; anything
+       else as one-shots. Each sound can be switched with its ⇄ button; that choice is remembered in this browser.
+     - Other pages can trigger sounds later through BroadcastChannel "otw-sound" ({pad: name} or {bed: name}).
+     Line notes: syntax reference, then the line's role. Settings: parameter register in supabase/README.md. -->
+<style>
+body{background:var(--void,#07090b);color:var(--fg,#e6e1d6);margin:0;padding:16px;font-family:var(--f-body,system-ui)}
+.sb-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sb-top h1{margin:0 12px 0 0;font:700 22px/1.2 var(--f-display)}
+.sb-btn{font:600 11px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:8px 11px;border-radius:5px;border:1px solid var(--rule-hi);background:transparent;color:inherit;cursor:pointer}
+.sb-btn.pri{background:var(--warm);border-color:var(--warm);color:#111}.sb-btn.warn{border-color:#ff8f7a;color:#ff8f7a}
+.sb-btn:focus-visible,.pad:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sb-note{color:var(--dim);font-size:14px}.sb-err{color:#ff8f7a}
+.sb-ctl{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:12px 0;font:600 11px/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.sb-ctl input[type=range]{vertical-align:middle;width:140px}
+.sb-ctl input[type=search]{padding:7px 9px;border-radius:5px;border:1px solid var(--rule-hi);background:transparent;color:var(--fg);font:14px var(--f-body,system-ui);text-transform:none;letter-spacing:0}
+h2{font:600 12px/1.2 var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--warm);margin:20px 0 8px}
+.beds{display:flex;flex-direction:column;gap:6px}
+.bed{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--rule-hi);border-radius:6px}
+.bed.on{border-color:var(--warm);background:#ffffff0a}.bed .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bed .nm small{color:var(--dim)}
+.grp{font:500 10px/1.4 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:10px 0 4px}
+.pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.pad{position:relative;text-align:left;padding:12px 10px 10px;border-radius:6px;border:1px solid var(--rule-hi);background:var(--panel,#151a1f);color:inherit;cursor:pointer;font:14px/1.3 var(--f-body,system-ui);min-height:56px;overflow-wrap:anywhere}
+.pad.playing{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.pad kbd{position:absolute;top:4px;right:6px;font:600 10px/1 var(--f-mono);color:var(--dim)}
+.pad .sw{position:absolute;bottom:4px;right:6px;font-size:11px;color:var(--dim)}
+.sw{all:unset;cursor:pointer;color:var(--dim);font-size:13px;padding:2px 4px}
+@media (max-width:560px){.bed{grid-template-columns:auto minmax(0,1fr) auto}.bed input[type=range]{display:none}}
+</style>
+</head>
+<body>
+<div class="sb-top"><h1>Soundboard</h1><button class="sb-btn pri" type="button" id="sbPick">Choose sounds folder</button><button class="sb-btn" type="button" id="sbAgain" hidden>Reopen last folder</button>
+  <span style="flex:1"></span><button class="sb-btn warn" type="button" id="sbStop" title="Esc">Stop all</button></div>
+<input type="file" id="sbFiles" webkitdirectory multiple accept="audio/*" hidden>
+<p class="sb-note" id="sbState">Checking your login…</p>
+<div class="sb-ctl"><label>Master <input type="range" id="sbMaster" min="0" max="100" value="80"></label><label>One-shots <input type="range" id="sbPadVol" min="0" max="100" value="90"></label>
+  <label><input type="checkbox" id="sbSolo" checked> One bed at a time</label><label>Fade <input type="range" id="sbFade" min="0" max="8" step="0.5" value="3"> <span id="sbFadeV">3 s</span></label>
+  <input type="search" id="sbFind" placeholder="Filter sounds" aria-label="Filter sounds"></div>
+<h2>Ambient beds</h2><div class="beds" id="sbBeds"><p class="sb-note">None yet.</p></div>
+<h2>One-shots</h2><div id="sbPads"><p class="sb-note">None yet.</p></div>
+<p class="sb-note" style="margin-top:24px">Players hear this through Discord: share this window (or the browser) with <b>application audio</b> turned on, or use Kenku FM. Keys: 1–0 and Q–P play the first twenty one-shots, Esc stops everything.</p>
+<script src="../../assets/vendor/supabase.js"></script>
+<script>
+(function(){
+  // ---- settings (choices; parameter register): audio file types, folder names that mean "ambient bed", keys for pads.
+  var AUDIO=/\.(mp3|ogg|oga|opus|wav|m4a|aac|flac|webm)$/i,BEDDIR=/(^|\/)(ambien\w*|atmos\w*|beds?|loops?|music)(\/|$)/i;
+  var KEYS='1234567890qwertyuiop'.split('');
+  // the browser-only memory: per-sound bed/one-shot choice and volumes (localStorage, wrapped: it can be unavailable).
+  var PREF='otw-sound-prefs',prefs={};try{prefs=JSON.parse(localStorage.getItem(PREF)||'{}')||{};}catch(e){prefs={};}
+  function savePrefs(){try{localStorage.setItem(PREF,JSON.stringify(prefs));}catch(e){}}
+  var $=function(id){return document.getElementById(id);};
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  // sounds = [{path, name, folder, bed, get(): Promise<File>, url, el (beds), vol, fade, on}]
+  var sounds=[],master=.8,padVol=.9,fadeS=3,timer=0;
+  // ---- GM check: the board is for GM accounts (it holds nothing secret, so a page check is enough; the GM table shows a
+  // login only its own row). Same login storage as the rest of the site.
+  var sb=supabase.createClient('https://vgkgehmgazgiiqeahnxl.supabase.co','sb_publishable_OjBb_TA0FqV4PYeMVj1Mvw_r17LEibj',{auth:{storageKey:'otw-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+  sb.auth.getSession().then(function(r){var s=r.data&&r.data.session;if(!s){$('sbState').innerHTML='The soundboard is for GM accounts. Log in on the <a href="../">Session page</a> first.';lock(true);return;}
+    return sb.from('gm').select('user_id').then(function(g){if(!(g.data&&g.data.length)){$('sbState').textContent='The soundboard is for GM accounts (usernames ending in _GM).';lock(true);return;}
+      $('sbState').textContent='Choose the folder with your sounds (for example one in your vault). They play from your computer; nothing is uploaded.';lock(false);remembered();});})
+    .catch(function(){$('sbState').textContent='Could not check your login; the board still works with files from your computer.';lock(false);});
+  function lock(on){['sbPick','sbAgain','sbStop'].forEach(function(id){$(id).disabled=on;});}
+  // ---- choosing the folder. Chrome and Edge: showDirectoryPicker (File System Access API, MDN) and the folder is
+  // remembered (IndexedDB) so next time it only asks for permission. Other browsers: a folder file input (webkitdirectory).
+  $('sbPick').onclick=function(){if(window.showDirectoryPicker){window.showDirectoryPicker({id:'otw-sounds',mode:'read'}).then(function(d){keepDir(d);return scanDir(d);}).catch(function(e){if(e.name!=='AbortError')fail(e);});}else $('sbFiles').click();};
+  $('sbFiles').onchange=function(e){stopAll(0);sounds=[].slice.call(e.target.files).filter(function(f){return AUDIO.test(f.name);}).map(function(f){return mk(f.webkitRelativePath||f.name,function(){return Promise.resolve(f);});});done();};
+  // scanDir(): every audio file under the folder, with its path (async iteration over a directory handle, MDN).
+  function scanDir(dir){stopAll(0);var list=[];
+    function walk(d,pre){var it=d.values(),out=[];function step(){return it.next().then(function(x){if(x.done)return Promise.all(out);var h=x.value;
+        if(h.kind==='directory')out.push(walk(h,pre+h.name+'/'));else if(AUDIO.test(h.name))list.push(mk(pre+h.name,function(){return h.getFile();}));return step();});}return step();}
+    $('sbState').textContent='Reading the folder…';return walk(dir,dir.name+'/').then(function(){sounds=list;done();});}
+  function mk(path,get){var parts=path.split('/'),name=parts.pop().replace(AUDIO,'').replace(/[_-]+/g,' ');var p=prefs[path]||{};
+    return {path:path,name:name,folder:parts.slice(1).join(' / ')||parts[0]||'',bed:p.bed!=null?p.bed:BEDDIR.test(path),get:get,url:null,el:null,vol:p.vol!=null?p.vol:.8,fade:0,on:false};}
+  function done(){sounds.sort(function(a,b){return a.path.localeCompare(b.path);});$('sbState').textContent=sounds.length?sounds.length+' sounds loaded.':'No audio files found in that folder (mp3, ogg, opus, wav, m4a, aac, flac, webm).';draw();}
+  function fail(e){$('sbState').innerHTML='<span class="sb-err">Could not read the folder: '+esc(e.message||e)+'</span>';}
+  // remembering the folder handle (IndexedDB, MDN), and reopening it with a permission request.
+  function idb(){return new Promise(function(res,rej){var r=indexedDB.open('otw-sound',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv');};r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}
+  function keepDir(d){idb().then(function(db){db.transaction('kv','readwrite').objectStore('kv').put(d,'dir');}).catch(function(){});}
+  function remembered(){if(!window.showDirectoryPicker)return;idb().then(function(db){var q=db.transaction('kv').objectStore('kv').get('dir');q.onsuccess=function(){var d=q.result;if(!d)return;$('sbAgain').hidden=false;$('sbAgain').textContent='Reopen '+d.name;
+      $('sbAgain').onclick=function(){d.requestPermission({mode:'read'}).then(function(p){if(p==='granted')scanDir(d);else fail(new Error('permission was not given'));}).catch(fail);};};}).catch(function(){});}
+  // ---- playing. Each sound gets an object URL of its file the first time (URL.createObjectURL, MDN).
+  function url(s){return s.url?Promise.resolve(s.url):s.get().then(function(f){s.url=URL.createObjectURL(f);return s.url;});}
+  // the effective volume of a bed: its own × master × its fade (0..1).
+  function apply(s){if(s.el)s.el.volume=Math.max(0,Math.min(1,s.vol*master*s.fade));}
+  // tick(): moves every fading bed toward its target over fadeS seconds (requestAnimationFrame, MDN); stops faded-out beds.
+  var last=0;function tick(t){var dt=last?(t-last)/1000:0;last=t;var busy=false;
+    sounds.forEach(function(s){if(!s.el)return;var target=s.on?1:0;if(s.fade!==target){var step=fadeS>0?dt/fadeS:1;s.fade=target>s.fade?Math.min(target,s.fade+step):Math.max(target,s.fade-step);busy=true;}
+      apply(s);if(!s.on&&s.fade===0&&!s.el.paused)s.el.pause();});
+    if(busy)timer=requestAnimationFrame(tick);else{timer=0;last=0;}}
+  function kick(){if(!timer){last=0;timer=requestAnimationFrame(tick);}}
+  // toggleBed(): fade a bed in (and, with "One bed at a time", the others out) or out.
+  function toggleBed(s,force){var on=force!=null?force:!s.on;
+    if(on&&$('sbSolo').checked)sounds.forEach(function(o){if(o!==s&&o.on)o.on=false;});
+    s.on=on;if(on)url(s).then(function(u){if(!s.el){s.el=new Audio(u);s.el.loop=true;s.fade=0;}apply(s);return s.el.play();}).catch(function(e){$('sbState').innerHTML='<span class="sb-err">Could not play '+esc(s.name)+': '+esc(e.message||e)+'</span>';s.on=false;draw();});
+    kick();draw();}
+  // playPad(): a fresh player each press, so a one-shot can overlap itself; it is forgotten when it ends.
+  var playing=[];function playPad(s){url(s).then(function(u){var a=new Audio(u);a.volume=Math.max(0,Math.min(1,padVol*master));playing.push(a);mark(s,1);
+      a.onended=function(){playing=playing.filter(function(x){return x!==a;});mark(s,-1);};return a.play();}).catch(function(e){$('sbState').innerHTML='<span class="sb-err">Could not play '+esc(s.name)+': '+esc(e.message||e)+'</span>';});}
+  function mark(s,d){s.n=(s.n||0)+d;var b=document.querySelector('.pad[data-pad="'+sounds.indexOf(s)+'"]');if(b)b.classList.toggle('playing',s.n>0);}
+  // stopAll(): fades the beds out and stops every one-shot at once.
+  function stopAll(){sounds.forEach(function(s){s.on=false;});playing.forEach(function(a){a.pause();});playing=[];sounds.forEach(function(s){s.n=0;});kick();draw();}
+  // ---- drawing
+  function draw(){var q=$('sbFind').value.trim().toLowerCase(),vis=function(s){return !q||(s.name+' '+s.folder).toLowerCase().indexOf(q)>=0;};
+    var beds=sounds.filter(function(s){return s.bed;}),pads=sounds.filter(function(s){return !s.bed;});
+    $('sbBeds').innerHTML=beds.filter(vis).map(function(s){var i=sounds.indexOf(s);return '<div class="bed'+(s.on?' on':'')+'"><button class="sb-btn'+(s.on?' pri':'')+'" type="button" data-bed="'+i+'">'+(s.on?'Stop':'Play')+'</button>'+
+      '<span class="nm">'+esc(s.name)+' <small>'+esc(s.folder)+'</small></span><input type="range" min="0" max="100" value="'+Math.round(s.vol*100)+'" data-vol="'+i+'" aria-label="Volume of '+esc(s.name)+'"><button class="sw" type="button" data-sw="'+i+'" title="Make it a one-shot">⇄</button></div>';}).join('')||'<p class="sb-note">'+(sounds.length?'None. Put looping tracks in a folder named ambient, atmos, beds, loops or music, or use ⇄ on a one-shot.':'None yet.')+'</p>';
+    var h='',lastF=null;pads.forEach(function(s,n){if(!vis(s))return;var i=sounds.indexOf(s);if(s.folder!==lastF){if(lastF!==null)h+='</div>';h+='<div class="grp">'+esc(s.folder||'Sounds')+'</div><div class="pads">';lastF=s.folder;}
+      h+='<button class="pad'+(s.n>0?' playing':'')+'" type="button" data-pad="'+i+'">'+esc(s.name)+(n<KEYS.length?'<kbd>'+KEYS[n].toUpperCase()+'</kbd>':'')+'<span class="sw" data-sw="'+i+'" title="Make it a looping bed" role="button" tabindex="0">⇄</span></button>';});
+    $('sbPads').innerHTML=lastF!==null?h+'</div>':'<p class="sb-note">'+(sounds.length?'None.':'None yet.')+'</p>';}
+  // ---- controls (event delegation, MDN)
+  document.addEventListener('click',function(e){var t=e.target instanceof Element?e.target:null;if(!t)return;
+    var sw=t.closest('[data-sw]');if(sw){e.stopPropagation();var s=sounds[+sw.dataset.sw];if(s.on)toggleBed(s,false);s.bed=!s.bed;prefs[s.path]=Object.assign(prefs[s.path]||{},{bed:s.bed});savePrefs();draw();return;}
+    var b=t.closest('[data-bed]');if(b){toggleBed(sounds[+b.dataset.bed]);return;}
+    var p=t.closest('[data-pad]');if(p)playPad(sounds[+p.dataset.pad]);});
+  document.addEventListener('input',function(e){var v=e.target.dataset&&e.target.dataset.vol;if(v==null)return;var s=sounds[+v];s.vol=e.target.value/100;apply(s);prefs[s.path]=Object.assign(prefs[s.path]||{},{vol:s.vol});savePrefs();});
+  $('sbMaster').oninput=function(){master=this.value/100;sounds.forEach(apply);playing.forEach(function(a){a.volume=Math.max(0,Math.min(1,padVol*master));});};
+  $('sbPadVol').oninput=function(){padVol=this.value/100;playing.forEach(function(a){a.volume=Math.max(0,Math.min(1,padVol*master));});};
+  $('sbFade').oninput=function(){fadeS=+this.value;$('sbFadeV').textContent=fadeS+' s';};
+  $('sbFind').oninput=draw;$('sbStop').onclick=stopAll;
+  // keys: 1–0 and Q–P play the first twenty one-shots in the list; Esc stops all (not while typing in the filter).
+  document.addEventListener('keydown',function(e){if(e.target&&/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&e.target.type!=='range')return;if(e.ctrlKey||e.metaKey||e.altKey)return;
+    if(e.key==='Escape'){stopAll();return;}var k=KEYS.indexOf(e.key.toLowerCase());if(k<0)return;var pads=sounds.filter(function(s){return !s.bed;});if(pads[k]){e.preventDefault();playPad(pads[k]);}});
+  // cues from other pages (the maps, later): BroadcastChannel "otw-sound" with {pad: name} or {bed: name, on: true|false}.
+  try{var bc=new BroadcastChannel('otw-sound');bc.onmessage=function(e){var m=e.data||{},n=String(m.pad||m.bed||'').toLowerCase();var s=sounds.filter(function(x){return x.name.toLowerCase()===n||x.path.toLowerCase().indexOf(n)>=0;})[0];if(!s)return;
+    if(m.pad)playPad(s);else toggleBed(s,m.on!==false);};}catch(e){}
+})();
+</script>
+</body>
+</html>

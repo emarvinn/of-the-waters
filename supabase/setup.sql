@@ -605,3 +605,144 @@ create or replace function public.message_directory() returns table (id uuid, us
   where u.email like '%@players.mothership.eliasmarvinney.com' order by 2 $$;
 revoke execute on function public.message_directory() from public, anon;
 grant execute on function public.message_directory() to authenticated;
+
+-- ============ Session mode (the Session page, /session/) ============
+-- A GM account holding the GM lock starts a live session; logged-in players join it (choosing which of their characters they
+-- bring). The GM gets private session notes, compact sheets for every crew member and NPC in the session (the cast), and the
+-- soundboard (/session/sound/, which plays files from the GM's own computer and stores nothing here). Everyone at the table
+-- shares a session log. Only one session can be live at a time.
+create table if not exists public.game_sessions (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(title) between 1 and 120),
+  episode text check (char_length(episode) <= 80),
+  status text not null default 'live' check (status in ('live', 'ended')),
+  -- the GM account that started it (runs it), and its username for display.
+  gm uuid default auth.uid() references auth.users (id) on delete set null,
+  gm_name text,
+  started_at timestamptz not null default now(),
+  ended_at timestamptz
+);
+-- at most one live session (a unique index over a constant, only for live rows: partial unique index, PostgreSQL docs).
+create unique index if not exists game_sessions_one_live on public.game_sessions ((true)) where status = 'live';
+-- session_players: who has joined, and the character each brought (their own sheet, or none yet).
+create table if not exists public.session_players (
+  session_id uuid not null references public.game_sessions (id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_name text,
+  character_id uuid references public.characters (id) on delete set null,
+  joined_at timestamptz not null default now(),
+  primary key (session_id, user_id)
+);
+-- session_cast: the crew members and NPCs the GM has brought into the session (beyond the players' own characters).
+create table if not exists public.session_cast (
+  session_id uuid not null references public.game_sessions (id) on delete cascade,
+  kind text not null check (kind in ('character', 'npc')),
+  ref uuid not null,
+  added_at timestamptz not null default now(),
+  primary key (session_id, kind, ref)
+);
+-- session_gm_notes: the running GM's private notes for the session (only that GM account reads or writes them).
+create table if not exists public.session_gm_notes (
+  session_id uuid primary key references public.game_sessions (id) on delete cascade,
+  body text not null default '' check (char_length(body) <= 100000),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+-- session_log: the shared table log (notes, what happened); the GM and the players who joined can post while it is live.
+create table if not exists public.session_log (
+  id bigint generated always as identity primary key,
+  session_id uuid not null references public.game_sessions (id) on delete cascade,
+  author uuid default auth.uid() references auth.users (id) on delete set null,
+  author_name text,
+  body text not null check (char_length(body) between 1 and 4000),
+  created_at timestamptz not null default now()
+);
+create index if not exists session_log_session on public.session_log (session_id, created_at);
+alter table public.game_sessions enable row level security;
+alter table public.session_players enable row level security;
+alter table public.session_cast enable row level security;
+alter table public.session_gm_notes enable row level security;
+alter table public.session_log enable row level security;
+revoke all on public.game_sessions, public.session_players, public.session_cast, public.session_gm_notes, public.session_log from anon;
+grant select, insert, update, delete on public.game_sessions, public.session_players, public.session_cast, public.session_gm_notes, public.session_log to authenticated;
+-- runs_session(s): the signed-in account is running session s right now (its GM, holding the GM lock), or is the owner.
+create or replace function public.runs_session(s uuid) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.game_sessions g where g.id = s
+    and ((g.gm = (select auth.uid()) and public.is_gm()) or public.is_owner())) $$;
+-- at_table(s): the signed-in account has joined live session s.
+create or replace function public.at_table(s uuid) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.session_players p join public.game_sessions g on g.id = p.session_id
+    where p.session_id = s and p.user_id = (select auth.uid()) and g.status = 'live') $$;
+-- is_live(s): session s is live.
+create or replace function public.is_live(s uuid) returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.game_sessions g where g.id = s and g.status = 'live') $$;
+revoke execute on function public.runs_session(uuid), public.at_table(uuid), public.is_live(uuid) from public, anon;
+grant execute on function public.runs_session(uuid), public.at_table(uuid), public.is_live(uuid) to authenticated;
+-- session_touch(): stamps the username (gm_name / user_name / author_name / updated_by) from the login, and the end time.
+create or replace function public.session_touch() returns trigger language plpgsql security definer set search_path = '' as $$
+declare u text := regexp_replace(split_part(coalesce(auth.jwt() ->> 'email', ''), '@', 1), '_gm$', '_GM');
+begin
+  if tg_table_name = 'game_sessions' then
+    if tg_op = 'INSERT' then new.gm_name := u; new.started_at := now(); new.status := 'live'; new.ended_at := null;
+    else new.gm := old.gm; new.gm_name := old.gm_name; new.started_at := old.started_at;
+      if new.status = 'ended' and old.status = 'live' then new.ended_at := now(); end if;
+      if old.status = 'ended' then new.status := 'ended'; new.ended_at := old.ended_at; end if; end if;
+  elsif tg_table_name = 'session_players' then new.user_name := u;
+  elsif tg_table_name = 'session_gm_notes' then new.updated_at := now(); new.updated_by := u;
+  elsif tg_table_name = 'session_log' then new.author_name := u; new.created_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists game_sessions_touch on public.game_sessions;
+create trigger game_sessions_touch before insert or update on public.game_sessions for each row execute function public.session_touch();
+drop trigger if exists session_players_touch on public.session_players;
+create trigger session_players_touch before insert or update on public.session_players for each row execute function public.session_touch();
+drop trigger if exists session_gm_notes_touch on public.session_gm_notes;
+create trigger session_gm_notes_touch before insert or update on public.session_gm_notes for each row execute function public.session_touch();
+drop trigger if exists session_log_touch on public.session_log;
+create trigger session_log_touch before insert on public.session_log for each row execute function public.session_touch();
+-- rules: game_sessions
+drop policy if exists "game_sessions: read" on public.game_sessions;
+create policy "game_sessions: read" on public.game_sessions for select to authenticated using (true);
+drop policy if exists "game_sessions: start" on public.game_sessions;
+-- only a GM account holding the GM lock starts a session, as itself.
+create policy "game_sessions: start" on public.game_sessions for insert to authenticated
+  with check (gm = (select auth.uid()) and (select public.is_gm()));
+drop policy if exists "game_sessions: run" on public.game_sessions;
+create policy "game_sessions: run" on public.game_sessions for update to authenticated
+  using ((select public.runs_session(id))) with check ((select public.runs_session(id)));
+drop policy if exists "game_sessions: delete" on public.game_sessions;
+create policy "game_sessions: delete" on public.game_sessions for delete to authenticated using ((select public.is_owner()));
+-- session_players: everyone sees who is at the table; you join or leave yourself, bringing only your own character; the
+-- running GM can remove anyone.
+drop policy if exists "session_players: read" on public.session_players;
+create policy "session_players: read" on public.session_players for select to authenticated using (true);
+drop policy if exists "session_players: join" on public.session_players;
+create policy "session_players: join" on public.session_players for insert to authenticated
+  with check (user_id = (select auth.uid()) and (select public.is_live(session_id)) and (character_id is null or (select public.plays(character_id))));
+drop policy if exists "session_players: change" on public.session_players;
+create policy "session_players: change" on public.session_players for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()) and (character_id is null or (select public.plays(character_id))));
+drop policy if exists "session_players: leave" on public.session_players;
+create policy "session_players: leave" on public.session_players for delete to authenticated
+  using (user_id = (select auth.uid()) or (select public.runs_session(session_id)));
+-- session_cast: readable by logins; changed only by the running GM.
+drop policy if exists "session_cast: read" on public.session_cast;
+create policy "session_cast: read" on public.session_cast for select to authenticated using (true);
+drop policy if exists "session_cast: gm" on public.session_cast;
+create policy "session_cast: gm" on public.session_cast for all to authenticated
+  using ((select public.runs_session(session_id))) with check ((select public.runs_session(session_id)));
+-- session_gm_notes: only the GM account that started the session (not even the owner, as with guest GMs' notes).
+drop policy if exists "session_gm_notes: own" on public.session_gm_notes;
+create policy "session_gm_notes: own" on public.session_gm_notes for all to authenticated
+  using (exists (select 1 from public.game_sessions g where g.id = session_id and g.gm = (select auth.uid())))
+  with check (exists (select 1 from public.game_sessions g where g.id = session_id and g.gm = (select auth.uid())));
+-- session_log: readable by logins; the running GM and the players at the table post while it is live; authors and the GM delete.
+drop policy if exists "session_log: read" on public.session_log;
+create policy "session_log: read" on public.session_log for select to authenticated using (true);
+drop policy if exists "session_log: post" on public.session_log;
+create policy "session_log: post" on public.session_log for insert to authenticated
+  with check (author = (select auth.uid()) and (select public.is_live(session_id)) and ((select public.runs_session(session_id)) or (select public.at_table(session_id))));
+drop policy if exists "session_log: delete" on public.session_log;
+create policy "session_log: delete" on public.session_log for delete to authenticated
+  using (author = (select auth.uid()) or (select public.runs_session(session_id)));

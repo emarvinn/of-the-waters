@@ -9,6 +9,7 @@ Player-facing site for a Mothership campaign set in the Jump Era (3249), served 
 - `world-classes/`: the world-classification reference
 - `gm/`: GM resources, shown only to GM logins (content fetched after login)
 - `crew/`: the Crew page, organised as a company that outlives its crew (company, ship and its AI, personnel, memorial, assets and ledger, contacts, ship's log; crew locations)
+- `session/`: session mode (a GM starts a live session, players join; table sheets, GM notes, session log) and `session/sound/`, the GM's soundboard
 - `inbox/`: the site manager's Inbox (feedback from the Feedback button and map change requests, with replies)
 - `messages/`: Messages for logins (public, group and private conversations)
 - `assets/feedback.js`: the Feedback button on every page
