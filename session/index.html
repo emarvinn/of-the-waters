@@ -101,7 +101,12 @@ document.addEventListener('DOMContentLoaded',function(){
   // the live banner: title, episode, GM, when it started, who is at the table (and with which character).
   function banner(){var at=players.map(function(p){var c=chars.filter(function(x){return x.id===p.character_id;})[0];return esc(p.user_name||'someone')+(c?' as '+esc((c.data||{}).name||'(unnamed)'):'');}).join(', ');
     return '<div class="ss-live"><span class="dot" aria-hidden="true"></span><b>'+esc(live.title)+'</b><span class="m">'+(live.episode?'Episode '+esc(live.episode)+' · ':'')+'GM '+esc(live.gm_name||'')+' · started '+esc(when(live.started_at))+'</span>'+
-      '<span class="m" style="flex-basis:100%">At the table: '+(at||'no one yet')+'</span></div>';}
+      '<span class="m" style="flex-basis:100%">At the table: '+(at||'no one yet')+'</span>'+
+      // the session clock (set by the GM from the starmap or hex map; assets/sessionlink.js) and links to both maps.
+      '<span class="m" style="flex-basis:100%">Clock: <b style="font:inherit;color:var(--fg)">'+esc(clockText(live.clock))+'</b>'+(runs()?' · set it from the maps\' session controls':'')+'</span>'+
+      '<span style="flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap"><a class="ss-btn" href="../starmap/" target="_blank" rel="noopener">Starmap</a><a class="ss-btn" href="../starmap/hex.html" target="_blank" rel="noopener">Hex map</a></span></div>';}
+  // clockText(seconds): the in-game time as "Day 3, 14:05" (day 1 starts at 0 s; the maps' convention).
+  function clockText(t){t=Math.max(0,Number(t)||0);var d=Math.floor(t/86400),h=Math.floor(t%86400/3600),m=Math.floor(t%3600/60);return 'Day '+(d+1)+', '+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');}
   // no live session: a GM can start one; everyone sees recent sessions and can read their logs.
   function noSession(){var h='<p>No session is running right now.</p>';
     if(A.gm())h+='<h2 class="sec">Start a session</h2><div class="ss-row"><label class="f" style="flex:1 1 260px">Title<input type="text" id="ssTitle" maxlength="120" placeholder="e.g. The Salerno job, part 2"></label><label class="f" style="width:110px">Episode<input type="text" id="ssEp" maxlength="80"></label></div>'+

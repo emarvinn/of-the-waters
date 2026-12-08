@@ -763,3 +763,10 @@ create policy "session_log: post" on public.session_log for insert to authentica
 drop policy if exists "session_log: delete" on public.session_log;
 create policy "session_log: delete" on public.session_log for delete to authenticated
   using (author = (select auth.uid()) or (select public.runs_session(session_id)));
+
+-- ============ The session clock (the starmap's and hex map's session mode; assets/sessionlink.js) ============
+-- In-game time of the live session in seconds (day 1 = 0 s), set by the running GM from either map and shown to everyone.
+-- Changing it follows the existing rule "game_sessions: run" (the running GM, holding the GM lock, or the owner).
+alter table public.game_sessions add column if not exists clock bigint not null default 0;
+alter table public.game_sessions drop constraint if exists game_sessions_clock_check;
+alter table public.game_sessions add constraint game_sessions_clock_check check (clock >= 0);
