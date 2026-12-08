@@ -159,20 +159,37 @@ create or replace function public.is_gm() returns boolean
                        where g.user_id = (select auth.uid()) and l.session_id = public.my_session()
                          and l.heartbeat > now() - interval '2 minutes') $$;
 
--- claim_gm_lock(): takes the lock for this session if it is free, lapsed or already this session's; returns a small JSON answer.
+-- claim_gm_lock(): takes the lock for this session if no other GM account is active on the site (or the owner is taking over)
+-- and this account is free, lapsed or already this session's; returns a small JSON answer.
 -- plpgsql lets the function branch (PL/pgSQL docs); security definer lets it write gm_lock, which nobody may touch directly.
 create or replace function public.claim_gm_lock() returns jsonb
   language plpgsql security definer set search_path = ''
   as $$
-declare uid uuid := auth.uid(); sid text := public.my_session(); cur public.gm_lock;
+declare uid uuid := auth.uid(); sid text := public.my_session(); cur public.gm_lock; other record;
 begin
   -- only GM accounts, and only with a session id in the token.
   if uid is null or sid is null or not exists (select 1 from public.gm where user_id = uid) then
     return jsonb_build_object('ok', false, 'reason', 'not_gm');
   end if;
-  -- read the current holder and lock the row against a simultaneous claim (SELECT ... FOR UPDATE).
+  -- one claim at a time across the whole site, so two GMs logging in at the same moment can't both get in
+  -- (transaction-level advisory lock, PostgreSQL docs "Advisory Locks").
+  perform pg_advisory_xact_lock(hashtext('otw_gm_lock'));
+  -- site-wide: only one GM account may be logged in at a time (the user, 2026-12-07). Another account still active
+  -- (heartbeat within 2 minutes)? The owner (site manager) takes over and boots it; anyone else is refused.
+  select l.user_id, l.heartbeat, l.since, regexp_replace(split_part(coalesce(u.email, ''), '@', 1), '_gm$', '_GM') as holder
+    into other from public.gm_lock l left join auth.users u on u.id = l.user_id
+    where l.user_id <> uid and l.heartbeat > now() - interval '2 minutes' order by l.heartbeat desc limit 1;
+  if found then
+    if not public.is_owner() then
+      return jsonb_build_object('ok', false, 'reason', 'other_gm', 'holder', other.holder, 'heartbeat', other.heartbeat, 'since', other.since);
+    end if;
+  end if;
+  -- other accounts' locks (lapsed ones, or the one the owner is taking over) are removed; a booted GM's next heartbeat
+  -- then fails and their page signs them out.
+  delete from public.gm_lock where user_id <> uid;
+  -- the same account: read its current holder and lock the row against a simultaneous claim (SELECT ... FOR UPDATE).
   select * into cur from public.gm_lock where user_id = uid for update;
-  -- someone else holds it and is still alive: refuse, saying how long ago they were last seen.
+  -- someone else is on this same GM account and is still alive: refuse, saying how long ago they were last seen.
   if found and cur.session_id <> sid and cur.heartbeat > now() - interval '2 minutes' then
     return jsonb_build_object('ok', false, 'reason', 'in_use', 'heartbeat', cur.heartbeat, 'since', cur.since);
   end if;
@@ -180,7 +197,7 @@ begin
   insert into public.gm_lock (user_id, session_id, heartbeat, since) values (uid, sid, now(), now())
     on conflict (user_id) do update set session_id = excluded.session_id, heartbeat = now(),
       since = case when public.gm_lock.session_id = excluded.session_id then public.gm_lock.since else now() end;
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'took_over', other.holder);
 end $$;
 
 -- gm_heartbeat(): keeps this session's lock alive; false means the lock was lost (released by the owner, or taken after lapsing).

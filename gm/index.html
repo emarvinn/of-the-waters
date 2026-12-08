@@ -61,10 +61,10 @@ title: GM resources
       // take (or keep) the GM account's one-person lock (claim_gm_lock in supabase/setup.sql); the documents are only readable while holding it.
       return sb.rpc('claim_gm_lock').then(function(l){
         if(l.error||!l.data||!l.data.ok){var a=l.data||{},sec=a.heartbeat?Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000)):0;
-          st.textContent=a.reason==='in_use'?'This GM account is in use on another device (active '+(sec<60?sec+' seconds':Math.round(sec/60)+' minutes')+' ago). Only one person can use a GM account at a time; try again once they log out, or 2 minutes after their page closes.':'This account no longer has GM access.';
+          st.textContent=a.reason==='other_gm'?'Another GM account'+(a.holder?' ('+a.holder+')':'')+' is logged in (active '+(sec<60?sec+' seconds':Math.round(sec/60)+' minutes')+' ago). Only one GM account can be logged in on the site at a time; try again once they log out, or 2 minutes after their page closes.':a.reason==='in_use'?'This GM account is in use on another device (active '+(sec<60?sec+' seconds':Math.round(sec/60)+' minutes')+' ago). Only one person can use a GM account at a time; try again once they log out, or 2 minutes after their page closes.':'This account no longer has GM access.';
           return sb.auth.signOut({scope:'local'});}
         // keep the lock alive every 30 seconds (gm_heartbeat); if it is lost, hide the documents and say so.
-        var hb=setInterval(function(){sb.rpc('gm_heartbeat').then(function(h){if(h.data!==true&&!h.error){clearInterval(hb);wrap.hidden=true;view.innerHTML='';st.textContent='Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.';}});},30000);
+        var hb=setInterval(function(){sb.rpc('gm_heartbeat').then(function(h){if(h.data!==true&&!h.error){clearInterval(hb);wrap.hidden=true;view.innerHTML='';st.textContent='Your GM session ended: the site manager logged in as GM, someone else took over after this page went quiet, or the site manager released it.';}});},30000);
       return sb.from('gm_material').select('part,data,updated_at').eq('key','docs').order('part').then(function(r){
         if(r.error)throw r.error;
         // merge the parts' documents (Object.assign, MDN).

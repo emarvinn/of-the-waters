@@ -31,12 +31,15 @@
   // setRole(on): the GM-view flag in localStorage (MDN: Storage).
   function setRole(on){try{if(on)localStorage.setItem(ROLE_KEY,'gm');else localStorage.removeItem(ROLE_KEY);}catch(e){}}
   // lockMsg(answer): the message when a GM account is already in use elsewhere.
-  function lockMsg(a){if(a&&a.reason==='in_use'){var s=Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000));
-      return 'This GM account is in use on another device (active '+(s<60?s+' seconds':Math.round(s/60)+' minutes')+' ago). Only one person can use a GM account at a time. Try again once they log out, or 2 minutes after their page closes.';}
+  // (other_gm: another GM account is logged in somewhere on the site; only one GM account at a time, and only the site
+  // manager's account takes over. in_use: someone else is on this same GM account.)
+  function lockMsg(a){var s=a&&a.heartbeat?Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000)):0,ago=(s<60?s+' seconds':Math.round(s/60)+' minutes')+' ago';
+    if(a&&a.reason==='other_gm')return 'Another GM account'+(a.holder?' ('+a.holder+')':'')+' is logged in (active '+ago+'). Only one GM account can be logged in on the site at a time. Try again once they log out, or 2 minutes after their page closes.';
+    if(a&&a.reason==='in_use')return 'This GM account is in use on another device (active '+ago+'). Only one person can use a GM account at a time. Try again once they log out, or 2 minutes after their page closes.';
     return 'This account no longer has GM access.';}
   // beat(): keeps a GM account's lock alive every 30 seconds while any page is open (gm_heartbeat); if it was lost, signs out.
   function beat(){clearInterval(beatT);beatT=setInterval(function(){sb.rpc('gm_heartbeat').then(function(r){if(r.data!==true&&!r.error){clearInterval(beatT);
-      setRole(false);sb.auth.signOut({scope:'local'}).then(function(){user=null;gm=false;msg='Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.';msgOk=false;open();paint();});}});},30000);}
+      setRole(false);sb.auth.signOut({scope:'local'}).then(function(){user=null;gm=false;msg='Your GM session ended: the site manager logged in as GM, someone else took over after this page went quiet, or the site manager released it.';msgOk=false;open();paint();});}});},30000);}
   // refresh(): who is signed in; for a GM account, take (or keep) the lock; then redraw.
   function refresh(){return load().then(function(c){return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;gm=false;
       if(!user){setRole(false);owner=false;unread=0;inbox=0;liveS=false;return;}
@@ -47,7 +50,9 @@
         return sb.rpc('claim_gm_lock').then(function(l){
           // refused: sign this browser out and say why.
           if(l.error||!l.data||!l.data.ok){var m=lockMsg(l.data);setRole(false);return sb.auth.signOut({scope:'local'}).then(function(){user=null;msg=m;msgOk=false;open();});}
-          gm=true;setRole(true);beat();});});}).then(paint).catch(function(e){msg=e.message||String(e);msgOk=false;paint();});}
+          gm=true;setRole(true);beat();
+          // the site manager's account took the GM seat from another GM account (claim_gm_lock boots it): say so.
+          if(l.data.took_over){msg='You took over the GM seat from '+l.data.took_over+'; they have been logged out of GM.';msgOk=true;}});});}).then(paint).catch(function(e){msg=e.message||String(e);msgOk=false;paint();});}
   // counts(): unread conversations (threads newer than this login's read mark whose newest post isn't theirs) and, for the
   // owner, new feedback plus pending map change requests (count only: head requests, supabase-js select with count).
   function counts(){if(!user||!sb)return;clearTimeout(countT);countT=setTimeout(counts,COUNT_MS);
@@ -72,7 +77,7 @@
   box.addEventListener('click',function(e){if(e.target===box)close();});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!box.hidden)close();});
   // draw(): the dialog's content for the current state (typed values are kept across redraws).
   function draw(){var keep={};inner.querySelectorAll('input[id]').forEach(function(i){keep[i.id]=i.value;});var h;
-    if(!user)h='<h2 id="authT">Crew log in</h2><p>Accounts are made by the site manager. Log in with your player username, or with a GM username (ending in <b>_GM</b>) to run a session. Only one person can be on a GM account at a time.</p>'+
+    if(!user)h='<h2 id="authT">Crew log in</h2><p>Accounts are made by the site manager. Log in with your player username, or with a GM username (ending in <b>_GM</b>) to run a session. Only one GM account can be logged in on the site at a time.</p>'+
       '<form id="authF"><label>Username<input id="authU" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="e.g. alex or alex_GM"></label>'+
       '<label>Password<input id="authP" type="password" autocomplete="current-password" required></label>'+
       '<div class="auth-row"><button class="auth-btn pri" type="submit">Log in</button><span class="auth-sp"></span><button class="auth-btn" type="button" data-x>Cancel</button></div></form>';

@@ -89,7 +89,7 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
   - **Log:** the shared session log.
   - **End session:** ends it for everyone and, if ticked, puts the session log into the Ship's log as a draft Recap.
 - **Soundboard:** plays sound files from the GM's own computer (choose a folder, for example a sounds folder in the vault). Nothing is uploaded or stored on the site. Ambient beds loop and fade in and out (one at a time, or layered); one-shots are a pad grid on keys 1–0 and Q–P; Esc stops everything. Files in a folder named ambient / ambience / atmos / beds / loops / music start as beds, anything else as one-shots; ⇄ switches a sound, remembered in that browser. In Chrome and Edge the folder is remembered and only needs permission again. Players hear it through Discord: share the window with application audio, or use Kenku FM. Other pages can trigger sounds later through `BroadcastChannel('otw-sound')` with `{pad: name}` or `{bed: name, on}`.
-- **The GM lock** (unchanged, confirmed 2026-12-07 on a local copy of the database): one person per GM account at a time; a second device on the same GM account is refused while the first is active, and gets in once the first logs out or 2 minutes after its page closes. Different GM accounts can be logged in at the same time, but only one session can be live.
+- **The GM lock is site-wide** (since 2026-12-07): only one GM account can be logged in on the whole site at a time, and only one person on it. Another GM account trying to log in is told who holds the seat and is refused; it gets in once that GM logs out or 2 minutes after their page closes. **The site manager's account (`elias_GM`, the `owner` table) takes over**: logging in boots any other GM account, whose page loses GM access at its next check-in (within 30 seconds) and is logged out of GM. A session that GM was running carries on, and the site manager can run or end it.
 - Tables `game_sessions`, `session_players`, `session_cast`, `session_gm_notes`, `session_log`; functions `runs_session()`, `at_table()`, `is_live()`.
 
 ## Parameter register
@@ -155,3 +155,4 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 | Soundboard keys | 1–0, Q–P for the first 20 one-shots; Esc stops all | Choice | `KEYS` in `session/sound/index.html` |
 | Soundboard fade | 3 s default (0–8 s slider) | Choice: smooth changes between scenes | `fadeS` in `session/sound/index.html` |
 | Audio file types | mp3, ogg, oga, opus, wav, m4a, aac, flac, webm | What current browsers play (MDN, media formats) | `AUDIO` in `session/sound/index.html` |
+| GM accounts logged in at once | 1 on the whole site; the owner's account takes over from any other | The user, 2026-12-07 | `claim_gm_lock()` |

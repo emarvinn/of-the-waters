@@ -74,13 +74,16 @@
       // offline or another problem: keep GM view on the player snapshot and say why.
       note='Could not fetch the GM material ('+(e&&e.message||'error')+'); showing the player map.';});
   // lockMsg(answer): the message for a refused GM lock (claim_gm_lock's JSON answer).
-  function lockMsg(a){if(a&&a.reason==='in_use'){var s=Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000));
-      return 'This GM account is in use on another device (active '+(s<60?s+' seconds':Math.round(s/60)+' minutes')+' ago). Only one person can use a GM account at a time. Try again once they log out, or 2 minutes after their page closes.';}
+  // (other_gm: another GM account is logged in somewhere on the site; only one GM account at a time, and only the site
+  // manager's account takes over. in_use: someone else is on this same GM account.)
+  function lockMsg(a){var s=a&&a.heartbeat?Math.max(0,Math.round((Date.now()-new Date(a.heartbeat).getTime())/1000)):0,ago=(s<60?s+' seconds':Math.round(s/60)+' minutes')+' ago';
+    if(a&&a.reason==='other_gm')return 'Another GM account'+(a.holder?' ('+a.holder+')':'')+' is logged in (active '+ago+'). Only one GM account can be logged in on the site at a time. Try again once they log out, or 2 minutes after their page closes.';
+    if(a&&a.reason==='in_use')return 'This GM account is in use on another device (active '+ago+'). Only one person can use a GM account at a time. Try again once they log out, or 2 minutes after their page closes.';
     return 'This account no longer has GM access.';}
   // beat(c): every 30 seconds (setInterval, MDN) tells the database this GM session is still here (gm_heartbeat); if the lock was lost, ends the GM view.
   var HEARTBEAT_MS=30000, beatT=0;
   function beat(c){clearInterval(beatT);beatT=setInterval(function(){c.rpc('gm_heartbeat').then(function(r){if(r.data!==true&&!r.error){clearInterval(beatT);
-      try{localStorage.removeItem(ROLE_KEY);sessionStorage.setItem('otw-flash','Your GM session ended: the lock lapsed and someone else is now on this GM account, or the site manager released it.');}catch(x){}
+      try{localStorage.removeItem(ROLE_KEY);sessionStorage.setItem('otw-flash','Your GM session ended: the site manager logged in as GM, someone else took over after this page went quiet, or the site manager released it.');}catch(x){}
       c.auth.signOut({scope:'local'}).then(function(){location.reload();},function(){location.reload();});}});},HEARTBEAT_MS);}
   // clone() deep-copies a document so callers can't change the stored one (JSON round trip).
   function clone(x){return x==null?x:JSON.parse(JSON.stringify(x));}
