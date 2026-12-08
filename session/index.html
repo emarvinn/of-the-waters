@@ -56,7 +56,7 @@ document.addEventListener('DOMContentLoaded',function(){
   // A = shared login; sb = client; user; owner. live = the live session (or null); players = who joined; cast = extra crew
   // and NPCs the GM brought in; chars = all character sheets; npcs = contacts (NPC records the rules let this login see);
   // log = the live session's log; notes = the GM's private notes ({body, updated_at}); past = ended sessions.
-  var A=window.OTWAuth,sb=null,user=null,owner=false,live=null,players=[],cast=[],chars=[],npcs=[],log=[],notes=null,past=[];
+  var A=window.OTWAuth,sb=null,user=null,owner=false,gmListed=false,live=null,players=[],cast=[],chars=[],npcs=[],log=[],notes=null,past=[];
   // tab = the GM's open tab; msg = a status line; notesDirty/notesT = the notes autosave.
   var tab='table',msg='',msgOk=false,notesDirty=false,notesT=0;
   // refresh period, notes autosave delay, how many past sessions are listed (choices; parameter register).
@@ -74,7 +74,9 @@ document.addEventListener('DOMContentLoaded',function(){
   // ---- loading
   function load(){return A.client().then(function(c){sb=c;return c.auth.getSession();}).then(function(r){user=r.data&&r.data.session?r.data.session.user:null;
       if(!user){$('ssState').innerHTML='Session mode is for the crew and GMs. <a href="#" id="ssLogin">Log in</a> to join a session, or with a GM account to run one.';$('ss').innerHTML='';$('ssLogin').onclick=function(e){e.preventDefault();A.open();};return;}
-      return sb.from('owner').select('user_id').then(function(o){owner=!!(o.data&&o.data.length);return refresh(true);});})
+      // owner row, and whether this account is on the GM list (the gm table shows a login only its own row), so the page can
+      // say why a GM account can't start a session.
+      return Promise.all([sb.from('owner').select('user_id'),sb.from('gm').select('user_id')]).then(function(x){owner=!!(x[0].data&&x[0].data.length);gmListed=!!(x[1].data&&x[1].data.length);return refresh(true);});})
     .catch(function(e){$('ssState').textContent='Could not load session mode ('+(e.message||e)+'). If the database setup is older than this page, rerun supabase/setup.sql.';});}
   // refresh(): the live session and everything around it (players, cast, sheets, NPCs, log, GM notes), or past sessions.
   function refresh(force){if(!user||!sb)return Promise.resolve();
@@ -111,7 +113,8 @@ document.addEventListener('DOMContentLoaded',function(){
   function noSession(){var h='<p>No session is running right now.</p>';
     if(A.gm())h+='<h2 class="sec">Start a session</h2><div class="ss-row"><label class="f" style="flex:1 1 260px">Title<input type="text" id="ssTitle" maxlength="120" placeholder="e.g. The Salerno job, part 2"></label><label class="f" style="width:110px">Episode<input type="text" id="ssEp" maxlength="80"></label></div>'+
       '<div class="ss-row"><button class="ss-btn pri" type="button" id="ssStart">Start session</button><span class="ss-note">Players logged in will see it and can join.</span></div>';
-    else if(user&&/_gm$/i.test(user.email.split('@')[0]))h+='<p class="ss-note">This GM account doesn\'t hold the GM lock on this device, so it can\'t start a session. Log out and in again.</p>';
+    else if(user&&/_gm$/i.test(user.email.split('@')[0]))h+=gmListed?'<p class="ss-note">This GM account doesn\'t hold the GM seat on this device (another GM account may be logged in), so it can\'t start a session. Log out and in again.</p>'
+      :'<p class="ss-err">This account isn\'t on the GM list yet, so it can\'t start a session. The site manager adds it in Supabase (the <code>gm</code> table; see step 4 of <code>supabase/README.md</code>), then log out and in again.</p>';
     else h+='<p class="ss-note">When a GM starts one, it shows here (and in the header) and you can join.</p>';
     if(msg)h+='<p class="'+(msgOk?'ss-ok':'ss-err')+'" role="status">'+esc(msg)+'</p>';
     h+='<h2 class="sec" style="margin-top:28px">Recent sessions</h2>'+(past.length?'<ul class="ss-past">'+past.map(function(s){return '<li><b>'+esc(s.title)+'</b> <span class="ss-note">'+(s.episode?'Episode '+esc(s.episode)+' · ':'')+'GM '+esc(s.gm_name||'')+' · '+esc(when(s.started_at))+'</span> <button class="ss-btn" type="button" data-pastlog="'+esc(s.id)+'">Log</button><div data-pl="'+esc(s.id)+'"></div></li>';}).join('')+'</ul>':'<p class="ss-note">None yet.</p>');
