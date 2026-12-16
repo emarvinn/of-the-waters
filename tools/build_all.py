@@ -125,7 +125,7 @@ def scrub_lore(h):
     return h + '\n<style>#tBlight,#blightPlay,#blightNote,#snF,#bReview,[data-net="orig"]{display:none!important}</style>'
 
 def build_offline(out):
-    data = {c: load(MAPDATA, c) for c in ('systems', 'bodies', 'routes', 'objects', 'hexworlds', 'hexstacks')}
+    data = {c: load(MAPDATA, c) for c in ('systems', 'bodies', 'routes', 'objects', 'hexworlds', 'hexstacks', 'lexicon')}  # lexicon: Wordbook changes (2026-12-16)
     data.update({'__key': 'jes-starmap', '__mode': 'gm', '__file': 'starmap-data.json', '__made': NOW})
     shim = read(SRC['vaultshim'])
     H = src(SRC['starmap'])
