@@ -54,7 +54,7 @@ def inject(html,data):
     return head+html
 
 # ---- starmap
-data={c:{i:strip_doc(c,i,d) for i,d in load(snap,c).items()} for c in ('systems','bodies','routes','objects','lexicon')}  # lexicon: the Wordbook's approved word changes (Hexcrawl chat, 2026-12-16)
+data={c:{i:strip_doc(c,i,d) for i,d in load(snap,c).items()} for c in ('systems','bodies','routes','objects','lexicon','worlds')}  # lexicon: the Wordbook's approved word changes (Hexcrawl chat, 2026-12-16); worlds: the planet library of bespoke worlds (2026-12-17)
 data['__key']='otw-starmap'
 data['__made']=datetime.datetime.now(datetime.timezone.utc).isoformat()
 H=src(A.starmap)
