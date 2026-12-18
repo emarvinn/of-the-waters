@@ -1,5 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style><script src="../assets/crewlink.js"></script>
 <script src="../assets/sessionlink.js"></script>
+<script src="../assets/tablelink.js"></script>
 </head><body>
 <title>Hex Survey Map</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -3563,27 +3564,41 @@ function tblCut(src){const w=JSON.parse(JSON.stringify(src));w.log=[];delete w.t
  (w.megas||[]).forEach(g=>{g.notes=''});return pack(w)} // structure notes are the GM's; the compact form goes out
 function tblState(){const seen={},tok={};for(const m of Object.values(W.maps||{})){if(!m||!m.hexes)continue;const ks=Object.keys(m.hexes).filter(k=>m.hexes[k]&&m.hexes[k].seen);if(ks.length)seen[m.id]=ks.join(';');const ts=(m.tokens||[]).filter(t=>!t.hidden&&!t.crew);if(ts.length)tok[m.id]=ts} // revealed hexes per sheet; markers players may see (crew markers travel through the crew link)
  return {seen,tok,clock:W.clock}}
-function tblAfterSave(){if(!TB()||TBL.ro||!W||!W.tshare||!TBL.me||!TBL.me.gm)return; // the GM, sharing this world
+function tblAfterSave(){if(!TB()||TBL.ro||!W||!W.tshare||!tblGM())return; // the GM, sharing this world
  clearTimeout(TBL.ts);TBL.ts=setTimeout(tblPushState,TBLSTATE);clearTimeout(TBL.tf);TBL.tf=setTimeout(tblPushFull,TBLFULL)}
 async function tblPushState(){const T=TB(),key=tblKey();if(!T||!key||!W.tshare)return;try{const s=tblState();let j=JSON.stringify(s);if(j.length>190000){for(const id in s.tok)s.tok[id]=s.tok[id].map(t=>{const c={...t};delete c.img;return c});j=JSON.stringify(s)}if(j.length>190000){delete s.tok;j=JSON.stringify(s)} /* the live part stays under the 200 KB the website takes: marker pictures, then markers, wait for the next whole-world send */if(j===TBL.lastState)return;await T.setState(key,s);TBL.lastState=j;tblNote('Shared with the table · reveals sent '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))}catch(e){tblNote('Could not send the reveals ('+(e&&e.message||e)+')',1)}}
 async function tblPushFull(force){const T=TB(),key=tblKey();if(!T||!key||!W.tshare||TBL.busy)return;TBL.busy=true; // the whole world, when it differs from what the players have
  try{const j=JSON.stringify(tblCut(W));if(!force&&j===TBL.lastCut){TBL.busy=false;return}const rev=Date.now();await T.put(key,{name:W.name,link:W.link||null,cur:W.root,rev,t:rev,j});TBL.lastCut=j;TBL.rev=rev;await tblPushState();tblNote('Shared with the table · map sent '+new Date(rev).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+' ('+Math.round(j.length/1024)+' KB)')}
  catch(e){tblNote('Could not share the map ('+(e&&e.message||e)+')',1)}TBL.busy=false}
+const sesLive=()=>{try{return !!(SES.on&&SES.src==='site')}catch(e){return false}}; // a live session on the website (SES is defined further down the page)
+const tblGM=()=>!!((TBL.me&&TBL.me.gm)||(sesLive()&&SES.gm)); // the GM: by the table link's role, or as the one running the live session
+const TBLAUTO='otw-tbl-auto'; // localStorage: worlds shared by the session (taken down again when it ends)
+function tblAutoList(){try{return JSON.parse(localStorage.getItem(TBLAUTO)||'[]')}catch(e){return []}}
+function tblAutoSet(L){try{localStorage.setItem(TBLAUTO,JSON.stringify([...new Set(L)]))}catch(e){}}
+function tblAutoShare(){const k=tblKey();if(!TB()||!sesLive()||!tblGM()||TBL.ro||SHIP||!W||!k||W.tshare||W.tauto===0)return; // during a live session the GM's open world is shared without asking (unless the GM switched it off for this world)
+ W.tshare=true;W.tauto=1;tblAutoSet([...tblAutoList(),k]);TBL.lastCut='';TBL.lastState='';tblPushFull(true);save()}
+async function tblSession(was){const T=TB();if(!T)return;const live=sesLive(); // the session started or ended
+ if(tblGM()&&!TBL.ro){if(live){tblAutoShare();return}
+  if(was){for(const k of tblAutoList()){try{await T.remove(k)}catch(e){}}tblAutoSet([]);if(W&&W.tauto){W.tshare=false;delete W.tauto;save()}tblNote('Session over: the table copies were taken down')}return}
+ if(live){player=true;if(!TBL.ro){try{const L=(await T.list())||[];const hm=/^#planet-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/.exec(location.hash||'');const pick=(hm&&L.find(x=>x.key===hm[1]+'-'+hm[2]))||L.slice().sort((a,b)=>(+b.rev||0)-(+a.rev||0))[0];if(pick&&await tblLoad(pick.key)){tblOwnBtn();requestAnimationFrame(()=>fit())}}catch(e){}}ui();return} // a player joins the GM's map
+ if(was&&TBL.ro)tblNote('The session is over: this is the GM\'s map as it was at the end')}
 function tblNote(t,bad){const el=$('tshMsg');if(!el)return;el.hidden=!t;el.textContent=t||'';el.style.color=bad?'var(--bad,#b3261e)':''}
-async function tblToggle(){const T=TB(),key=tblKey();if(!T||!key)return;W.tshare=!W.tshare;if(W.tshare){TBL.lastCut='';TBL.lastState='';await tblPushFull(true)}else{try{await T.remove(key)}catch(e){}tblNote('No longer shared: the players\' copy was taken down')}save();ui()}
-function tblUI(){const b=$('tshBtn');if(!b)return;const T=TB(),gm=!!(TBL.me&&TBL.me.gm),k=W&&tblKey();b.hidden=!(T&&gm&&!TBL.ro&&!SHIP&&k);b.setAttribute('aria-pressed',!!(W&&W.tshare));b.textContent=W&&W.tshare?'Shared with the table':'Share with the table';
- if(TBL.ro){player=true;const v=$('viewBtn');if(v)v.hidden=true}} // the table copy stays in Player view
+async function tblToggle(){const T=TB(),key=tblKey();if(!T||!key)return;W.tshare=!W.tshare;if(!W.tshare&&sesLive())W.tauto=0; /* p161: the GM's choice wins over the session's */if(W.tshare){TBL.lastCut='';TBL.lastState='';await tblPushFull(true)}else{try{await T.remove(key)}catch(e){}tblNote('No longer shared: the players\' copy was taken down')}save();ui()}
+function tblUI(){const b=$('tshBtn');if(!b)return;const T=TB(),gm=tblGM(),k=W&&tblKey();if(gm)tblAutoShare(); /* p161: a world opened during a live session is shared too */b.hidden=!(T&&gm&&!TBL.ro&&!SHIP&&k);b.setAttribute('aria-pressed',!!(W&&W.tshare));b.textContent=W&&W.tshare?'Shared with the table':'Share with the table';
+ const lockP=TBL.ro||(T&&sesLive()&&!gm&&TBL.me&&TBL.me.user);if(lockP){player=true;const v=$('viewBtn');if(v)v.hidden=true} /* p161: a signed-in player in a live session sees Player view, whatever map */
+ const own=$('tshOwn');if(own)own.hidden=sesLive()} // the table copy stays in Player view; no leaving it while the session runs
 function tblApply(st){if(!st||!W)return;const s=st.s||st;for(const m of Object.values(W.maps)){if(!m||!m.hexes)continue;const L=s.seen&&s.seen[m.id],set=new Set(L?String(L).split(';'):[]);for(const k in m.hexes){const h=m.hexes[k];if(h)h.seen=set.has(k)?1:0}if(s.tok)m.tokens=(s.tok[m.id]||[]).slice()} // the GM's reveals and markers, as they are now
  if(typeof s.clock==='number')W.clock=s.clock;TBL.st=+st.st||Date.now()}
 async function tblLoad(key,keepCur){const T=TB();const rec=await T.get(key);if(!rec||!rec.j)return false;const was=cur;adopt({W:JSON.parse(rec.j),cur:rec.cur||null});if(keepCur&&W.maps[was])cur=was;hist=[];TBL.ro=true;TBL.key=key;TBL.rev=+rec.rev||0;player=true;
  try{const st=await T.getState(key);if(st)tblApply(st)}catch(e){}tblNote('The GM\'s map for the table · updated '+new Date(+rec.t||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));return true}
 async function tblBoot(){const T=TB();if(!T||/^#ship-/.test(location.hash||''))return false;try{TBL.me=(await Promise.race([T.ready,new Promise(res=>setTimeout(()=>res(null),5000))]))||{}}catch(e){TBL.me={}} /* never hold the map up more than 5 s */ // who this is: the GM shares, players follow
- try{T.onChange(tblChanged)}catch(e){}if(TBL.me.gm)return false;let off=false;try{off=sessionStorage.getItem('otw-table-off')==='1'}catch(e){}if(off)return false; // a player who chose their own map this visit
+ try{T.onChange(tblChanged)}catch(e){}if(TBL.me.gm)return false;let off=false;try{off=sessionStorage.getItem('otw-table-off')==='1'}catch(e){}if(off&&!sesLive())return false; // a player who chose their own map this visit
  let L=[];try{L=(await T.list())||[]}catch(e){}if(!L.length)return false;const hm=/^#planet-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/.exec(location.hash||''); // the planet named in the link, else the most recently shared
  const pick=hm?L.find(x=>x.key===hm[1]+'-'+hm[2]):L.slice().sort((a,b)=>(+b.rev||0)-(+a.rev||0))[0];if(!pick)return false;
  try{if(!await tblLoad(pick.key))return false}catch(e){return false}tshOwnBtn();ui();requestAnimationFrame(()=>fit());return true}
 function tshOwnBtn(){const el=$('tshMsg');if(!el||$('tshOwn'))return;const b=document.createElement('button');b.id='tshOwn';b.type='button';b.textContent='Use my own map';b.title='Leave the GM\'s table map for this visit and open the maps kept in this browser';b.onclick=()=>{try{sessionStorage.setItem('otw-table-off','1')}catch(e){}location.reload()};el.after(b)}
-async function tblChanged(ev){if(!TBL.ro||!ev||ev.key!==TBL.key)return;const T=TB();try{if(ev.removed){tblNote('The GM has stopped sharing this map (your copy stays until you reload)');return}
+async function tblChanged(ev){if(!TBL.ro&&ev&&!ev.removed&&sesLive()&&!tblGM()){await tblSession(false);return} /* p161: the GM's map appeared mid-session */
+ if(!TBL.ro||!ev||ev.key!==TBL.key)return;const T=TB();try{if(ev.removed){tblNote('The GM has stopped sharing this map (your copy stays until you reload)');return}
   if(+ev.rev>TBL.rev){await tblLoad(TBL.key,true);ui();return} // the GM's map changed: take the new one, staying on the same sheet
   if(+ev.st>TBL.st){const st=await T.getState(TBL.key);if(st){tblApply(st);ui()}}}catch(e){}} // only reveals or markers moved
 {const ui0=ui;ui=function(){let r;try{r=ui0.apply(this,arguments)}finally{try{tblUI()}catch(e){}}return r}} // the button follows the world shown
@@ -3606,7 +3621,7 @@ const TURNS={auto:'Auto: by scale and pace',10:'1 round (10 s)',600:'Exploration
 const SES={on:false,id:null,clock:null,gm:false,src:null}; // the live session as this page sees it
 let SESBC=null,DRIFTREP=null,DRIFTING=0; // channel to the other tabs; the last drift report; re-entry guard
 function sesRead(){let x=null;try{x=JSON.parse(localStorage.getItem('otw-session')||'null')}catch(e){}return x&&x.on?x:null} // the local session record (artifact and offline edition)
-function sesApply(v,src){Object.assign(SES,{on:!!v,id:v?v.id:null,clock:v&&isFinite(+v.clock)?+v.clock:null,gm:!!(v&&v.gm),src:v?src:null});if(W){sesSync();try{ui()}catch(e){}}} // take a new session state, then bring this world up to its clock
+function sesApply(v,src){const wasLive=sesLive();Object.assign(SES,{on:!!v,id:v?v.id:null,clock:v&&isFinite(+v.clock)?+v.clock:null,gm:!!(v&&v.gm),src:v?src:null});if(W){sesSync();try{ui()}catch(e){}}if(wasLive!==sesLive()||(sesLive()&&!wasLive))tblSession(wasLive).catch(()=>{})} // take a new session state, then bring this world up to its clock; p161: start or end the table map with the session
 function sesInit(){const O=window.OTWSession; // the website's live session wins; without it, the local switch
  if(O&&typeof O.live==='function'){Promise.resolve(O.ready).then(()=>{const r=()=>{const L=O.live();sesApply(L?{id:L.id,clock:L.clock,gm:!!L.gm}:null,'site')};r();if(typeof O.onChange==='function')O.onChange(r)}).catch(()=>{});return}
  const rd=()=>{const x=sesRead();sesApply(x?{id:x.id,clock:x.clock,gm:true}:null,'local')};rd();

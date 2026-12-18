@@ -770,3 +770,56 @@ create policy "session_log: delete" on public.session_log for delete to authenti
 alter table public.game_sessions add column if not exists clock bigint not null default 0;
 alter table public.game_sessions drop constraint if exists game_sessions_clock_check;
 alter table public.game_sessions add constraint game_sessions_clock_check check (clock >= 0);
+
+-- ============ The table map (hex map p160–p161; assets/tablelink.js) ============
+-- The GM's hex world, shared with the players' own browsers while a session runs. A world is about 1 MB, so it is kept in parts
+-- (table_worlds, about 380,000 characters each); table_head names the current revision, so a reader never mixes two; table_state
+-- holds the small live part (revealed hexes and visible markers), rewritten every few seconds during play.
+-- Readers: every login. Writers: the GM on duty (is_gm(): a GM account holding the GM lock) or the site manager (is_owner()).
+create table if not exists public.table_worlds (
+  key text not null check (key ~ '^[A-Za-z0-9_-]{1,80}$'),   -- system-body, as the hex map keys its worlds
+  rev bigint not null,                                         -- the revision (the GM's clock time in ms when sent)
+  part int not null check (part >= 0 and part < 64),           -- running number of this part
+  data text not null check (octet_length(data) <= 1200000),    -- the part itself (380,000 characters at most; up to 3 bytes each)
+  updated_at timestamptz not null default now(),
+  primary key (key, rev, part));
+create table if not exists public.table_head (
+  key text primary key check (key ~ '^[A-Za-z0-9_-]{1,80}$'),
+  rev bigint not null,                                         -- the revision readers should take
+  parts int not null check (parts between 1 and 64),           -- how many parts it has
+  name text check (char_length(name) <= 200),                  -- the world's name
+  link jsonb,                                                  -- {sys, bid}: the planet on the starmap
+  cur text check (char_length(cur) <= 80),                     -- the sheet players open on
+  t bigint,                                                    -- when the GM sent it (ms)
+  bytes int,                                                   -- size of the whole world (characters)
+  updated_at timestamptz not null default now());
+create table if not exists public.table_state (
+  key text primary key check (key ~ '^[A-Za-z0-9_-]{1,80}$'),
+  s jsonb not null check (octet_length(s::text) <= 210000),    -- {seen: {sheet: "k;k;…"}, tok: {sheet: [markers]}, clock}
+  st bigint not null default 0,                                -- server time of the last change (ms), set by the trigger below
+  updated_at timestamptz not null default now());
+-- table_state_touch(): stamps the server time on every write, so every browser compares the same clock.
+create or replace function public.table_state_touch() returns trigger language plpgsql set search_path = '' as $$
+begin new.updated_at := now(); new.st := (extract(epoch from clock_timestamp()) * 1000)::bigint; return new; end $$;
+drop trigger if exists table_state_touch on public.table_state;
+create trigger table_state_touch before insert or update on public.table_state for each row execute function public.table_state_touch();
+alter table public.table_worlds enable row level security;
+alter table public.table_head enable row level security;
+alter table public.table_state enable row level security;
+revoke all on public.table_worlds, public.table_head, public.table_state from anon;
+grant select, insert, update, delete on public.table_worlds, public.table_head, public.table_state to authenticated;
+drop policy if exists "table_worlds: read" on public.table_worlds;
+create policy "table_worlds: read" on public.table_worlds for select to authenticated using (true);
+drop policy if exists "table_worlds: gm" on public.table_worlds;
+create policy "table_worlds: gm" on public.table_worlds for all to authenticated
+  using ((select public.is_gm()) or (select public.is_owner())) with check ((select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "table_head: read" on public.table_head;
+create policy "table_head: read" on public.table_head for select to authenticated using (true);
+drop policy if exists "table_head: gm" on public.table_head;
+create policy "table_head: gm" on public.table_head for all to authenticated
+  using ((select public.is_gm()) or (select public.is_owner())) with check ((select public.is_gm()) or (select public.is_owner()));
+drop policy if exists "table_state: read" on public.table_state;
+create policy "table_state: read" on public.table_state for select to authenticated using (true);
+drop policy if exists "table_state: gm" on public.table_state;
+create policy "table_state: gm" on public.table_state for all to authenticated
+  using ((select public.is_gm()) or (select public.is_owner())) with check ((select public.is_gm()) or (select public.is_owner()));

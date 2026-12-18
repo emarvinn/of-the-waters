@@ -159,3 +159,12 @@ Character sheets gained **Joined the company** and a date of loss (filled in aut
 | GM accounts logged in at once | 1 on the whole site; the owner's account takes over from any other | The user, 2026-12-07 | `claim_gm_lock()` |
 | Session clock refresh in the maps | every 5 s while visible, at once when the tab comes back or the GM's own tabs change it | Choice: players' maps follow the GM within seconds; one small request per open map | `POLL_MS` in `assets/sessionlink.js` |
 | Session clock | seconds since day 1, 00:00 (not negative) | The hex map chat's contract (2026-12-08) | `game_sessions.clock` |
+
+
+## The table map (assets/tablelink.js; hex map p160–p161; added by the hex map chat, 2026-12-17)
+| Parameter | Value | Reason | Meaning |
+|---|---|---|---|
+| POLL_MS | 4,000 ms | Choice: reveals reach players within about 5 s; two small reads per check | How often each open hex map checks shared worlds and their live part |
+| PART | 380,000 characters | Choice: under the 1.2 MB per-row cap even at 3 bytes a character; a 1 MB world is 3 parts | Size of each stored part of a shared world |
+| table_state size | 210,000 bytes | The hex map keeps its live part under 190,000 characters | Largest live part a write may hold |
+Tables: `table_worlds` (key, rev, part, data), `table_head` (current revision per world), `table_state` (live part, `st` stamped by the server). Readers: every login; writers: `is_gm()` or `is_owner()`.
