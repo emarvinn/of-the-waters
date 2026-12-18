@@ -104,6 +104,8 @@ body.shipmode #planetBar,body.shipmode #ladder,body.shipmode #crumb,body.shipmod
     <div class="bar" style="margin:0">
       <input id="worldName" aria-label="World name" size="20">
       <button id="viewBtn" aria-pressed="false">Player view</button>
+      <button id="tshBtn" aria-pressed="false" hidden title="Send this world to the players' own browsers; they see it read-only in Player view, with your reveals and markers">Share with the table</button>
+      <span id="tshMsg" class="small" hidden></span>
       <button id="undoBtn">Undo</button>
     </div>
   </div>
@@ -996,8 +998,8 @@ function unpack(){ // after W is a packed world: rebuild every sheet's hexes, pa
 const WKEY=()=>W.link?'world:'+W.link.sys+'-'+W.link.bid:'world:free'; // storage key of the open world
 let saveT=0,saveWarned=false,BAKS=[],WORLDS=[]; // pending save, warning shown, backups of this world, worlds in this browser
 function save(){clearTimeout(saveT);saveT=setTimeout(flush,SHIP?SHIPSAVE_MS:600)} // autosave after a pause (ui() calls this on every change)
-async function flush(){clearTimeout(saveT);if(!W)return;if(SHIP){shipFlush();return} /* p145: a ship saves to its asset, never to this browser's worlds */const k=WKEY();let j;try{j=JSON.stringify(pack(W))}catch(e){return} // compact form
- try{await KV.set(k,{t:Date.now(),name:W.name,link:W.link||null,cur,j});await KV.set('hex-last',k);await backup(0,j);if(!WORLDS.some(w=>w.k===k))await listWorlds();if(saveWarned){saveWarned=false}}
+async function flush(){clearTimeout(saveT);if(!W)return;if(TBL.ro)return; /* p160: the table map is the GM's, read-only here */if(SHIP){shipFlush();return} /* p145: a ship saves to its asset, never to this browser's worlds */const k=WKEY();let j;try{j=JSON.stringify(pack(W))}catch(e){return} // compact form
+ try{await KV.set(k,{t:Date.now(),name:W.name,link:W.link||null,cur,j});await KV.set('hex-last',k);await backup(0,j);tblAfterSave(); /* p160 */if(!WORLDS.some(w=>w.k===k))await listWorlds();if(saveWarned){saveWarned=false}}
  catch(e){try{localStorage.setItem('hexsurvey-v4',JSON.stringify({k,cur,j}))}catch(e2){if(!saveWarned){saveWarned=true;const el=$('saveMsg');if(el)el.textContent='Autosave failed: this browser refused to store the world. Save the .json to your vault now.'}}}} // fall back to localStorage, then warn
 const BAK_N=6, BAK_GAP=10*60*1000; // keep 6 backups per world, at most one per 10 minutes unless forced (documented choice)
 async function backup(force,j){if(SHIP)return;try{const k='hexbak:'+WKEY(),now=Date.now(),name=W.name,nb=Object.values(W.maps).reduce((a,m)=>a+(m.sch?.nodes?.length||0),0);j=j||JSON.stringify(pack(W)); // snapshot now, before any await lets the world change
@@ -3508,7 +3510,7 @@ document.addEventListener('change',ev=>{const e=ev.target,D=e.dataset; // inputs
  ui()});
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.topo){const a=topoAxes().find(x=>x.k===e.target.dataset.topo),o=$('tpv_'+a.k);if(o)o.textContent=(+e.target.value).toLocaleString(undefined,{maximumFractionDigits:2})+(a.u?' '+a.u:'');return}if(e.target.id==='isoAng'){W.ch.isoE=+e.target.value;const o=$('isoAngV');if(o)o.textContent=e.target.value+'°';drawSch();return}if(e.target.id==='featN'){const o=$('featV');if(o)o.textContent=e.target.value+'/100'}}); // live slider reading
 $('worldName').addEventListener('change',e=>{W.name=e.target.value;save()}); // rename world
-$('viewBtn').onclick=()=>{player=!player;pending=null;linkA=null;ui()}; // GM / player view
+$('viewBtn').onclick=()=>{if(TBL.ro)return;player=!player;pending=null;linkA=null;ui()}; // GM / player view
 $('undoBtn').onclick=()=>{if(!hist.length)return;const S=JSON.parse(hist.pop()),c0=cur;if(S&&S.__u){W=S.W;if(S.cur&&W.maps[S.cur])cur=S.cur}else W=S;applyScale();if(!W.maps[cur])cur=W.root;sel=null;ui();if(cur!==c0)fit();show('Undone.')}; // undo (p132: back on the sheet where the change was made)
 $('zIn').onclick=()=>{if(ov){cam.zoom=Math.min(6,cam.zoom*1.3);return}const c={x:view.x+view.w/2,y:view.y+view.h/2};sv?zoomPlain(1/1.4,c):zoomAt(1/1.4,c.x,c.y)}; // zoom buttons step levels at the limits too
 $('zOut').onclick=()=>{if(ov){cam.zoom=Math.max(.35,cam.zoom/1.3);return}const c={x:view.x+view.w/2,y:view.y+view.h/2};sv?zoomPlain(1.4,c):zoomAt(1.4,c.x,c.y)}; // orbit view zooms the camera
@@ -3541,7 +3543,52 @@ $('expMd').onclick=()=>{ // Obsidian markdown: log plus every schematic key
  dl(slug()+'-log.md',md,'text/markdown')};
 // ---------- boot ----------
 DEF.gap=8; DEF.corr=2; // schematic export defaults (metres); see register
-(async()=>{let ok=false,fresh=false;{const shm=/^#ship-(.+)$/.exec(location.hash||'');if(shm&&CX){try{await shipBoot(decodeURIComponent(shm[1]));return}catch(e){console.warn('ship mode',e);document.body.classList.remove('shipmode');SHIP=null}}} /* p145: the Crew page's ship designer */ // boot: a planet named in the link, else the last world, else an older autosave, else the example
+// ---------- p160: the table map (website only: window.OTWTable from assets/tablelink.js; design note in the code notes) ----------
+// The GM's world goes to the website in a player copy (GM notes, hidden boxes, hidden markers and hidden links taken out); each player's own
+// browser loads it read-only in Player view and follows it: the whole world again when the GM's map changes (at most every TBLFULL ms),
+// and the small live part (revealed hexes and visible markers on every sheet) within TBLSTATE ms of a change.
+// Without window.OTWTable (the claude.ai artifact, the offline edition) none of this runs.
+var TBL={ro:false,key:null,rev:0,st:0,me:null,on:false,tf:null,ts:null,lastCut:'',lastState:'',busy:false}; // var: read by the boot below before this line's turn in a later script pass
+const TBLFULL=20000,TBLSTATE=1500; // ms to wait after the GM's last change before sending the whole world / the live part (documented choices)
+const TB=()=>(typeof window!=='undefined'&&window.OTWTable)||null; // the website's table link, if this page has one
+const tblKey=()=>W&&W.link?String(W.link.sys)+'-'+String(W.link.bid):null; // a shared world is keyed like this browser's stored world (system-body), so players match it to the planet they open
+function tblCut(src){const w=JSON.parse(JSON.stringify(src));w.log=[];delete w.tshare; // the players' copy: the GM's own notes and hidden things taken out
+ for(const m of Object.values(w.maps||{})){if(!m)continue;
+  for(const k in (m.hexes||{})){const h=m.hexes[k];if(h&&h.gm)delete h.gm} // GM notes on hexes (player notes stay)
+  if(Array.isArray(m.tokens))m.tokens=m.tokens.filter(t=>!t.hidden); // hidden markers
+  let gone=new Set();if(m.sch&&Array.isArray(m.sch.nodes)){const by=Object.fromEntries(m.sch.nodes.map(n=>[n.id,n]));gone=new Set(m.sch.nodes.filter(n=>phid(n,by)).map(n=>n.id)); // hidden boxes (and what they hold)
+   m.sch.nodes=m.sch.nodes.filter(n=>!gone.has(n.id)).map(n=>{const c={...n};if(!c.pv)delete c.key;return c}); // box keys are GM text unless marked "players see"
+   m.sch.links=(m.sch.links||[]).filter(l=>!gone.has(l.a)&&!gone.has(l.b)&&l.kind!=='hidden').map(l=>({...l,note:''}))} // secret links, and link notes
+  if(Array.isArray(m.shapes))m.shapes=m.shapes.filter(x=>!(x.hidden&&!x.pv)&&!(x.nid&&gone.has(x.nid)))}
+ (w.megas||[]).forEach(g=>{g.notes=''});return pack(w)} // structure notes are the GM's; the compact form goes out
+function tblState(){const seen={},tok={};for(const m of Object.values(W.maps||{})){if(!m||!m.hexes)continue;const ks=Object.keys(m.hexes).filter(k=>m.hexes[k]&&m.hexes[k].seen);if(ks.length)seen[m.id]=ks.join(';');const ts=(m.tokens||[]).filter(t=>!t.hidden&&!t.crew);if(ts.length)tok[m.id]=ts} // revealed hexes per sheet; markers players may see (crew markers travel through the crew link)
+ return {seen,tok,clock:W.clock}}
+function tblAfterSave(){if(!TB()||TBL.ro||!W||!W.tshare||!TBL.me||!TBL.me.gm)return; // the GM, sharing this world
+ clearTimeout(TBL.ts);TBL.ts=setTimeout(tblPushState,TBLSTATE);clearTimeout(TBL.tf);TBL.tf=setTimeout(tblPushFull,TBLFULL)}
+async function tblPushState(){const T=TB(),key=tblKey();if(!T||!key||!W.tshare)return;try{const s=tblState();let j=JSON.stringify(s);if(j.length>190000){for(const id in s.tok)s.tok[id]=s.tok[id].map(t=>{const c={...t};delete c.img;return c});j=JSON.stringify(s)}if(j.length>190000){delete s.tok;j=JSON.stringify(s)} /* the live part stays under the 200 KB the website takes: marker pictures, then markers, wait for the next whole-world send */if(j===TBL.lastState)return;await T.setState(key,s);TBL.lastState=j;tblNote('Shared with the table · reveals sent '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))}catch(e){tblNote('Could not send the reveals ('+(e&&e.message||e)+')',1)}}
+async function tblPushFull(force){const T=TB(),key=tblKey();if(!T||!key||!W.tshare||TBL.busy)return;TBL.busy=true; // the whole world, when it differs from what the players have
+ try{const j=JSON.stringify(tblCut(W));if(!force&&j===TBL.lastCut){TBL.busy=false;return}const rev=Date.now();await T.put(key,{name:W.name,link:W.link||null,cur:W.root,rev,t:rev,j});TBL.lastCut=j;TBL.rev=rev;await tblPushState();tblNote('Shared with the table · map sent '+new Date(rev).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+' ('+Math.round(j.length/1024)+' KB)')}
+ catch(e){tblNote('Could not share the map ('+(e&&e.message||e)+')',1)}TBL.busy=false}
+function tblNote(t,bad){const el=$('tshMsg');if(!el)return;el.hidden=!t;el.textContent=t||'';el.style.color=bad?'var(--bad,#b3261e)':''}
+async function tblToggle(){const T=TB(),key=tblKey();if(!T||!key)return;W.tshare=!W.tshare;if(W.tshare){TBL.lastCut='';TBL.lastState='';await tblPushFull(true)}else{try{await T.remove(key)}catch(e){}tblNote('No longer shared: the players\' copy was taken down')}save();ui()}
+function tblUI(){const b=$('tshBtn');if(!b)return;const T=TB(),gm=!!(TBL.me&&TBL.me.gm),k=W&&tblKey();b.hidden=!(T&&gm&&!TBL.ro&&!SHIP&&k);b.setAttribute('aria-pressed',!!(W&&W.tshare));b.textContent=W&&W.tshare?'Shared with the table':'Share with the table';
+ if(TBL.ro){player=true;const v=$('viewBtn');if(v)v.hidden=true}} // the table copy stays in Player view
+function tblApply(st){if(!st||!W)return;const s=st.s||st;for(const m of Object.values(W.maps)){if(!m||!m.hexes)continue;const L=s.seen&&s.seen[m.id],set=new Set(L?String(L).split(';'):[]);for(const k in m.hexes){const h=m.hexes[k];if(h)h.seen=set.has(k)?1:0}if(s.tok)m.tokens=(s.tok[m.id]||[]).slice()} // the GM's reveals and markers, as they are now
+ if(typeof s.clock==='number')W.clock=s.clock;TBL.st=+st.st||Date.now()}
+async function tblLoad(key,keepCur){const T=TB();const rec=await T.get(key);if(!rec||!rec.j)return false;const was=cur;adopt({W:JSON.parse(rec.j),cur:rec.cur||null});if(keepCur&&W.maps[was])cur=was;hist=[];TBL.ro=true;TBL.key=key;TBL.rev=+rec.rev||0;player=true;
+ try{const st=await T.getState(key);if(st)tblApply(st)}catch(e){}tblNote('The GM\'s map for the table · updated '+new Date(+rec.t||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));return true}
+async function tblBoot(){const T=TB();if(!T||/^#ship-/.test(location.hash||''))return false;try{TBL.me=(await Promise.race([T.ready,new Promise(res=>setTimeout(()=>res(null),5000))]))||{}}catch(e){TBL.me={}} /* never hold the map up more than 5 s */ // who this is: the GM shares, players follow
+ try{T.onChange(tblChanged)}catch(e){}if(TBL.me.gm)return false;let off=false;try{off=sessionStorage.getItem('otw-table-off')==='1'}catch(e){}if(off)return false; // a player who chose their own map this visit
+ let L=[];try{L=(await T.list())||[]}catch(e){}if(!L.length)return false;const hm=/^#planet-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/.exec(location.hash||''); // the planet named in the link, else the most recently shared
+ const pick=hm?L.find(x=>x.key===hm[1]+'-'+hm[2]):L.slice().sort((a,b)=>(+b.rev||0)-(+a.rev||0))[0];if(!pick)return false;
+ try{if(!await tblLoad(pick.key))return false}catch(e){return false}tshOwnBtn();ui();requestAnimationFrame(()=>fit());return true}
+function tshOwnBtn(){const el=$('tshMsg');if(!el||$('tshOwn'))return;const b=document.createElement('button');b.id='tshOwn';b.type='button';b.textContent='Use my own map';b.title='Leave the GM\'s table map for this visit and open the maps kept in this browser';b.onclick=()=>{try{sessionStorage.setItem('otw-table-off','1')}catch(e){}location.reload()};el.after(b)}
+async function tblChanged(ev){if(!TBL.ro||!ev||ev.key!==TBL.key)return;const T=TB();try{if(ev.removed){tblNote('The GM has stopped sharing this map (your copy stays until you reload)');return}
+  if(+ev.rev>TBL.rev){await tblLoad(TBL.key,true);ui();return} // the GM's map changed: take the new one, staying on the same sheet
+  if(+ev.st>TBL.st){const st=await T.getState(TBL.key);if(st){tblApply(st);ui()}}}catch(e){}} // only reveals or markers moved
+{const ui0=ui;ui=function(){let r;try{r=ui0.apply(this,arguments)}finally{try{tblUI()}catch(e){}}return r}} // the button follows the world shown
+{const b=document.getElementById('tshBtn');if(b)b.onclick=()=>{tblToggle()}} // the GM's share switch
+(async()=>{let ok=false,fresh=false;if(await tblBoot())return; /* p160: a player on the website gets the GM's table map */{const shm=/^#ship-(.+)$/.exec(location.hash||'');if(shm&&CX){try{await shipBoot(decodeURIComponent(shm[1]));return}catch(e){console.warn('ship mode',e);document.body.classList.remove('shipmode');SHIP=null}}} /* p145: the Crew page's ship designer */ // boot: a planet named in the link, else the last world, else an older autosave, else the example
  try{await listWorlds();const hm=/^#planet-([A-Za-z0-9]+)-([A-Za-z0-9]+)$/.exec(location.hash||''); // #planet-<system>-<body> from the starmap
   if(hm){const ho=await KV.get('handoff');let r=ho&&String(ho.sys)===hm[1]&&String(ho.bid)===hm[2]&&Date.now()-ho.t<3e5?ho:null;if(!r){const ix=await planetIndex();r=ix&&(ix.worlds||[]).find(w=>String(w.sys)===hm[1]&&String(w.bid)===hm[2])}
    if(r){await openPlanet(r,true);return}}
