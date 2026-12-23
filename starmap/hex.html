@@ -631,7 +631,7 @@ function coverFluid(la,lo,e,z,tr){const[x,y,q]=unit(la,lo),[u,v,w]=flowLL(la,lo,
  if(tr.gas){if(z<=-3)return 'f_crush';if(z<=-1)return nz>.2?'f_vortex':'f_gdeep';if(z>=1)return 'f_haze';if(al>70)return 'f_haze';if(nz>.62-.4*num((W.planet.topo||{}).storms,.5))return 'f_vortex';if(w>.1)return 'f_updraft';if(w<-.12)return 'f_down';if(Math.abs(u)>.75*FLOW.gas.jet)return 'f_jet';
   if(tr.bio&&eco>.2&&Math.sin(la*num((W.planet.topo||{}).bands,8))>0)return 'b_aero';return Math.sin(la*num((W.planet.topo||{}).bands,8)+num((W.planet.topo||{}).turb,0)*nz*3)>0?'f_zone':'f_belt'} // floating ecology rides the rising zones
  if(z<=-4)return e<-200?'rock':'plain'; if(z===-3)return 'f_abyss'; if(z===-2)return 'f_deep'; if(z===-1)return w>FLOW.ocean.w*.4?'f_up':'f_thermo'; // depth levels
- if(e>0)return coverRaw(la,lo,e); /* p123: islands and shoals take the land rules */ if(al>65)return 'ice'; if(w>FLOW.ocean.w*.25)return 'f_up'; if(nz>.42)return 'f_front'; // islets, pack ice, upwelling, fronts
+ if(e>0)return coverRaw(la,lo,e); /* p123: islands and shoals take the land rules */ if(liqX(tempAt(la,0,lo))<0)return 'ice'; /* p162: pack ice only where the surface is below the liquid's freezing point (was: any latitude over 65°, whatever the temperature) */ if(w>FLOW.ocean.w*.25)return 'f_up'; if(nz>.42)return 'f_front'; // islets, pack ice, upwelling, fronts
  if(tr.bio&&eco>.25&&(w>0||nz>.2))return 'b_drift'; // mats and drifting life where nutrients rise
  if(sp<.2)return 'f_gyre'; if(sp>.45)return v*Math.sign(la||1)>0?'f_warm':'f_cold'; return 'f_open'} // slack water; currents running poleward carry warm water
 const num=(v,d)=>v===''||v==null||isNaN(+v)?d:+v;
